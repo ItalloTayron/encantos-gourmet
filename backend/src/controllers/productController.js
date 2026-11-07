@@ -1,0 +1,111 @@
+const db = require('../config/database');
+
+exports.listCategories = async (req, res) => {
+  try {
+    const categories = await db.getCategories();
+    res.json(categories);
+  } catch (error) {
+    console.error('Erro ao listar categorias:', error);
+    res.status(500).json({ error: 'Erro ao carregar categorias.' });
+  }
+};
+
+exports.listProducts = async (req, res) => {
+  try {
+    const includeUnavailable = req.query.all === 'true';
+    const categorySlug = req.query.category || null;
+    const products = await db.getProducts({ includeUnavailable, categorySlug });
+    res.json(products);
+  } catch (error) {
+    console.error('Erro ao listar produtos:', error);
+    res.status(500).json({ error: 'Erro ao carregar produtos do cardápio.' });
+  }
+};
+
+exports.createProduct = async (req, res) => {
+  try {
+    const { category_id, name, description, price, image_url, available } = req.body;
+
+    if (!category_id || !name || price === undefined || isNaN(Number(price))) {
+      return res.status(400).json({
+        error: 'Campos obrigatórios: category_id, name e price válido.'
+      });
+    }
+
+    const created = await db.createProduct({
+      category_id: Number(category_id),
+      name: String(name).trim(),
+      description: description ? String(description).trim() : '',
+      price: Number(price),
+      image_url: image_url ? String(image_url).trim() : '',
+      available: available !== undefined ? Boolean(available) : true
+    });
+
+    res.status(201).json(created);
+  } catch (error) {
+    console.error('Erro ao criar produto:', error);
+    res.status(500).json({ error: 'Erro ao cadastrar produto.' });
+  }
+};
+
+exports.updateProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { category_id, name, description, price, image_url, available } = req.body;
+
+    const updated = await db.updateProduct(id, {
+      category_id,
+      name: name !== undefined ? String(name).trim() : undefined,
+      description: description !== undefined ? String(description).trim() : undefined,
+      price: price !== undefined ? Number(price) : undefined,
+      image_url: image_url !== undefined ? String(image_url).trim() : undefined,
+      available
+    });
+
+    if (!updated) {
+      return res.status(404).json({ error: 'Produto não encontrado.' });
+    }
+
+    res.json(updated);
+  } catch (error) {
+    console.error('Erro ao atualizar produto:', error);
+    res.status(500).json({ error: 'Erro ao atualizar produto.' });
+  }
+};
+
+exports.toggleAvailability = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { available } = req.body;
+
+    if (typeof available !== 'boolean') {
+      return res.status(400).json({ error: 'O campo "available" deve ser booleano (true/false).' });
+    }
+
+    const updated = await db.updateProduct(id, { available });
+    if (!updated) {
+      return res.status(404).json({ error: 'Produto não encontrado.' });
+    }
+
+    res.json(updated);
+  } catch (error) {
+    console.error('Erro ao alternar disponibilidade:', error);
+    res.status(500).json({ error: 'Erro ao atualizar status do produto.' });
+  }
+};
+
+exports.deleteProduct = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const removed = await db.deleteProduct(id);
+
+    if (!removed) {
+      return res.status(404).json({ error: 'Produto não encontrado.' });
+    }
+
+    res.json({ success: true, message: 'Produto removido com sucesso.' });
+  } catch (error) {
+    console.error('Erro ao excluir produto:', error);
+    res.status(500).json({ error: 'Erro ao remover produto.' });
+  }
+};

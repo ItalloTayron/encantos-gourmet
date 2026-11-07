@@ -1,0 +1,13 @@
+# Dependências Node.js
+node_modules/
+backend/node_modules/
+
+# Variáveis de ambiente e segredos
+.env
+backend/.env
+
+# Logs e arquivos temporários
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

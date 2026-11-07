@@ -1,0 +1,158 @@
+const db = require('../config/database');
+
+const STORE_ADDRESS = 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO';
+
+function formatCurrencyBRL(value) {
+  return Number(value).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL'
+  });
+}
+
+function buildWhatsAppOrderUrl(order, whatsappNumber) {
+  const cleanPhone = String(whatsappNumber || process.env.WHATSAPP_NUMBER || '5564999999999').replace(/\D/g, '');
+
+  const deliveryLabels = {
+    delivery: '🛵 Delivery (Entrega em São Luís de Montes Belos)',
+    pickup: `🛍️ Retirada na Loja (${STORE_ADDRESS})`,
+    table: '🍽️ Consumo no Local (Mesa)'
+  };
+
+  const itemsLines = (order.items || [])
+    .map((item) => {
+      const subtotal = Number(item.price) * Number(item.quantity);
+      return `• ${item.quantity}x ${item.name} — ${formatCurrencyBRL(subtotal)}`;
+    })
+    .join('\n');
+
+  let locationLine = '';
+  if (order.delivery_type === 'delivery') {
+    locationLine = `📍 *Endereço de Entrega:* ${order.address}`;
+  } else if (order.delivery_type === 'pickup') {
+    locationLine = `📍 *Local de Retirada:* ${STORE_ADDRESS}`;
+  } else if (order.delivery_type === 'table') {
+    locationLine = `🪑 *Identificação da Mesa:* ${order.address}`;
+  }
+
+  const message = [
+    `✨ *NOVO PEDIDO — ENCANTOS GOURMET* ✨`,
+    `🧾 *Pedido:* #${String(order.id).padStart(4, '0')}`,
+    `----------------------------------`,
+    `👤 *Cliente:* ${order.customer_name}`,
+    `📞 *Contato:* ${order.customer_phone}`,
+    `🏷️ *Modalidade:* ${deliveryLabels[order.delivery_type] || order.delivery_type}`,
+    locationLine,
+    `----------------------------------`,
+    `🧁 *ITENS DO PEDIDO:*`,
+    itemsLines,
+    `----------------------------------`,
+    `💳 *Pagamento:* ${order.payment_method}`,
+    `💰 *TOTAL DO PEDIDO:* *${formatCurrencyBRL(order.total_amount)}*`,
+    `----------------------------------`,
+    `📍 _São Luís de Montes Belos - GO_`
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  return {
+    whatsapp_url: `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`,
+    formatted_message: message
+  };
+}
+
+exports.createOrder = async (req, res) => {
+  try {
+    const {
+      customer_name,
+      customer_phone,
+      delivery_type,
+      address,
+      table_number,
+      payment_method,
+      items,
+      whatsapp_number
+    } = req.body;
+
+    if (!customer_name || !customer_phone || !delivery_type || !payment_method) {
+      return res.status(400).json({
+        error: 'Preencha nome, telefone, modalidade de atendimento e forma de pagamento.'
+      });
+    }
+
+    if (!['delivery', 'pickup', 'table'].includes(delivery_type)) {
+      return res.status(400).json({
+        error: 'Modalidade inválida. Use "delivery", "pickup" ou "table".'
+      });
+    }
+
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({
+        error: 'A sacola de compras está vazia.'
+      });
+    }
+
+    let resolvedAddress = '';
+    if (delivery_type === 'delivery') {
+      if (!address || String(address).trim().length < 5) {
+        return res.status(400).json({
+          error: 'Para Delivery, informe o endereço completo de entrega em São Luís de Montes Belos.'
+        });
+      }
+      resolvedAddress = String(address).trim();
+    } else if (delivery_type === 'pickup') {
+      resolvedAddress = `Retirada na Loja: ${STORE_ADDRESS}`;
+    } else if (delivery_type === 'table') {
+      const tableIdentifier = table_number || address;
+      if (!tableIdentifier || String(tableIdentifier).trim().length === 0) {
+        return res.status(400).json({
+          error: 'Para Consumo no Local, informe obrigatoriamente o Número da Mesa (ex: Mesa 02).'
+        });
+      }
+      const rawTable = String(tableIdentifier).trim();
+      resolvedAddress = /^mesa/i.test(rawTable) ? rawTable : `Mesa ${rawTable}`;
+    }
+
+    const sanitizedItems = items.map((item) => ({
+      id: item.id,
+      name: String(item.name),
+      price: Number(item.price),
+      quantity: Math.max(1, Number(item.quantity) || 1)
+    }));
+
+    const calculatedTotal = sanitizedItems.reduce(
+      (sum, item) => sum + item.price * item.quantity,
+      0
+    );
+
+    const savedOrder = await db.createOrder({
+      customer_name: String(customer_name).trim(),
+      customer_phone: String(customer_phone).trim(),
+      delivery_type,
+      address: resolvedAddress,
+      payment_method: String(payment_method).trim(),
+      total_amount: Number(calculatedTotal.toFixed(2)),
+      items: sanitizedItems
+    });
+
+    const { whatsapp_url, formatted_message } = buildWhatsAppOrderUrl(savedOrder, whatsapp_number);
+
+    res.status(201).json({
+      order: savedOrder,
+      whatsapp_url,
+      formatted_message
+    });
+  } catch (error) {
+    console.error('Erro ao registrar pedido:', error);
+    res.status(500).json({ error: 'Erro interno ao processar seu pedido.' });
+  }
+};
+
+exports.listOrders = async (req, res) => {
+  try {
+    const orders = await db.getOrders();
+    res.json(orders);
+  } catch (error) {
+    console.error('Erro ao listar pedidos:', error);
+    res.status(500).json({ error: 'Erro ao carregar histórico de pedidos.' });
+  }
+};
