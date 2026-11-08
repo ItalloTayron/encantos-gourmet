@@ -224,6 +224,15 @@ async function handleRequest(req, rawRes) {
     return orderController.createOrder(req, res);
   }
 
+  const orderStatusMatch = pathname.match(/^\/api\/orders\/([^/]+)\/status$/);
+  if (orderStatusMatch && req.method === 'PATCH') {
+    if (!isAuthorizedAdmin(req)) {
+      return res.status(401).json({ error: 'Acesso negado. Faça login como lojista.' });
+    }
+    req.params.id = decodeURIComponent(orderStatusMatch[1]).replace(/^#ENC-/i, '');
+    return orderController.updateOrderStatus(req, res);
+  }
+
   // Servir Frontend estático (index.html)
   const indexPath = path.join(frontendDir, 'index.html');
   if (fs.existsSync(indexPath)) {

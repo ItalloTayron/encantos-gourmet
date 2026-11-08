@@ -362,9 +362,9 @@ async function createOrder({
 }) {
   if (usePostgres) {
     const { rows } = await pool.query(
-      `INSERT INTO orders (customer_name, customer_phone, delivery_type, address, payment_method, total_amount, items)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
-       RETURNING id, customer_name, customer_phone, delivery_type, address, payment_method, CAST(total_amount AS FLOAT) AS total_amount, items, created_at`,
+      `INSERT INTO orders (customer_name, customer_phone, delivery_type, address, payment_method, total_amount, status, items)
+       VALUES ($1, $2, $3, $4, $5, $6, 'Pedido Recebido', $7::jsonb)
+       RETURNING id, customer_name, customer_phone, delivery_type, address, payment_method, CAST(total_amount AS FLOAT) AS total_amount, COALESCE(status, 'Pedido Recebido') AS status, items, created_at`,
       [
         customer_name,
         customer_phone,
@@ -400,7 +400,7 @@ async function createOrder({
 async function getOrders() {
   if (usePostgres) {
     const { rows } = await pool.query(
-      `SELECT id, customer_name, customer_phone, delivery_type, address, payment_method, CAST(total_amount AS FLOAT) AS total_amount, items, created_at
+      `SELECT id, customer_name, customer_phone, delivery_type, address, payment_method, CAST(total_amount AS FLOAT) AS total_amount, COALESCE(status, 'Pedido Recebido') AS status, items, created_at
        FROM orders
        ORDER BY created_at DESC
        LIMIT 100`
@@ -412,6 +412,27 @@ async function getOrders() {
   return db.orders;
 }
 
+async function updateOrderStatus(id, status) {
+  const orderId = Number(id);
+  if (usePostgres) {
+    const { rows } = await pool.query(
+      `UPDATE orders
+       SET status = $1
+       WHERE id = $2
+       RETURNING id, customer_name, customer_phone, delivery_type, address, payment_method, CAST(total_amount AS FLOAT) AS total_amount, status, items, created_at`,
+      [String(status), orderId]
+    );
+    return rows[0] || null;
+  }
+
+  const db = readLocalDb();
+  const idx = db.orders.findIndex((o) => Number(o.id) === orderId || String(o.id) === String(id));
+  if (idx === -1) return null;
+  db.orders[idx].status = String(status);
+  writeLocalDb(db);
+  return db.orders[idx];
+}
+
 module.exports = {
   initDatabase,
   getStorageMode,
@@ -421,5 +442,6 @@ module.exports = {
   updateProduct,
   deleteProduct,
   createOrder,
-  getOrders
+  getOrders,
+  updateOrderStatus
 };

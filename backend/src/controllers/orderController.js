@@ -123,14 +123,14 @@ exports.createOrder = async (req, res) => {
         id: dbProd ? dbProd.id : String(item.id || 'custom').slice(0, 40),
         name: String(dbProd ? dbProd.name : item.name || 'Item').trim().slice(0, 140),
         price: unitPrice,
-        quantity: qty
+        quantity: qty,
+        details: item.details ? String(item.details).trim().slice(0, 300) : ''
       };
     });
 
-    const calculatedTotal = sanitizedItems.reduce(
-      (sum, item) => sum + item.price * item.quantity,
-      0
-    );
+    const deliveryFee = delivery_type === 'delivery' ? 5.0 : 0.0;
+    const calculatedTotal =
+      sanitizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0) + deliveryFee;
 
     const savedOrder = await db.createOrder({
       customer_name: String(customer_name).trim(),
@@ -162,5 +162,24 @@ exports.listOrders = async (req, res) => {
   } catch (error) {
     console.error('Erro ao listar pedidos:', error);
     res.status(500).json({ error: 'Erro ao carregar histórico de pedidos.' });
+  }
+};
+
+exports.updateOrderStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    const allowed = ['Pedido Recebido', 'Em Produção', 'Saiu para Entrega', 'Concluído'];
+    if (!status || !allowed.includes(status)) {
+      return res.status(400).json({ error: 'Status inválido.' });
+    }
+    const updated = await db.updateOrderStatus(id, status);
+    if (!updated) {
+      return res.status(404).json({ error: 'Pedido não encontrado.' });
+    }
+    res.json(updated);
+  } catch (error) {
+    console.error('Erro ao atualizar status do pedido:', error);
+    res.status(500).json({ error: 'Erro ao atualizar status do pedido.' });
   }
 };

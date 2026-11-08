@@ -920,6 +920,39 @@
             { id: 4, name: 'Dois Amores (Preto e Branco)', available: true }
         ];
 
+        let knownOrderIds = new Set(orders.map(o => String(o.id)));
+        let ordersPollingTimer = null;
+
+        function playNewOrderSound() {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
+                osc.frequency.setValueAtTime(880, ctx.currentTime + 0.14); // A5
+                gain.gain.setValueAtTime(0.15, ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.45);
+            } catch (e) {}
+        }
+
+        function formatOrderDate(isoStr) {
+            if (!isoStr) return '';
+            try {
+                const d = new Date(isoStr);
+                if (isNaN(d.getTime())) return String(isoStr);
+                return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+            } catch (e) {
+                return '';
+            }
+        }
+
         window.onload = async function() {
             checkUrlMesaParam();
             await syncWithBackend();
@@ -927,8 +960,31 @@
             applyFilters();
             renderCakeBuilderOptions();
             updateCartUI();
+            if (isAdminAuthenticated) {
+                await loadAdminOrders(false);
+            }
             updateAdminBadge();
+            startOrdersAutoRefresh();
         };
+
+        function startOrdersAutoRefresh() {
+            if (ordersPollingTimer) clearInterval(ordersPollingTimer);
+            ordersPollingTimer = setInterval(() => {
+                if (isAdminAuthenticated && adminToken) {
+                    loadAdminOrders(true);
+                }
+            }, 8000);
+
+            window.addEventListener('storage', (e) => {
+                if (e.key === 'encantos_orders' && e.newValue) {
+                    try {
+                        orders = JSON.parse(e.newValue);
+                        renderAdminOrdersDOM();
+                        updateAdminBadge();
+                    } catch (err) {}
+                }
+            });
+        }
 
         function checkUrlMesaParam() {
             const params = new URLSearchParams(window.location.search);
@@ -1436,7 +1492,7 @@
 
             // Sincroniza também com o Backend Node.js/PostgreSQL se estiver ativo
             try {
-                await fetch(`${API_BASE}/orders`, {
+                const res = await fetch(`${API_BASE}/orders`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -1446,11 +1502,20 @@
                         address: address,
                         table_number: tableNum,
                         payment_method: payment,
-                        items: cart.map(i => ({ id: i.id, name: i.name, price: i.price, quantity: i.qty }))
+                        items: cart.map(i => ({ id: i.id, name: i.name, price: i.price, quantity: i.qty, details: i.details || '' }))
                     })
                 });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.order && data.order.id) {
+                        orderCode = '#ENC-' + String(data.order.id).padStart(4, '0');
+                        newOrder.id = orderCode;
+                        newOrder.rawId = data.order.id;
+                    }
+                }
             } catch (e) {}
 
+            knownOrderIds.add(String(newOrder.id));
             orders.unshift(newOrder);
             localStorage.setItem('encantos_orders', JSON.stringify(orders));
             updateAdminBadge();
@@ -1688,8 +1753,62 @@
             showToast('Opção Removida', 'Item excluído com sucesso.');
         }
 
-        function loadAdminOrders() {
+        async function loadAdminOrders(silent = false) {
+            if (isAdminAuthenticated && adminToken) {
+                try {
+                    const res = await fetch(`${API_BASE}/orders`, {
+                        headers: { 'Authorization': `Bearer ${adminToken}` }
+                    });
+                    if (res.ok) {
+                        const apiOrders = await res.json();
+                        if (Array.isArray(apiOrders)) {
+                            const mapped = apiOrders.map(o => {
+                                const formattedId = typeof o.id === 'number' || /^\d+$/.test(String(o.id))
+                                    ? `#ENC-${String(o.id).padStart(4, '0')}`
+                                    : String(o.id);
+                                return {
+                                    id: formattedId,
+                                    rawId: o.id,
+                                    client: o.customer_name || o.client || 'Cliente',
+                                    phone: o.customer_phone || o.phone || '',
+                                    type: o.delivery_type === 'pickup' ? 'retirada' : (o.delivery_type || o.type || 'delivery'),
+                                    address: o.address || '',
+                                    items: (o.items || []).map(it => ({
+                                        name: it.name || 'Item',
+                                        qty: Number(it.quantity ?? it.qty) || 1,
+                                        price: Number(it.price) || 0,
+                                        details: it.details || ''
+                                    })),
+                                    total: Number(o.total_amount ?? o.total) || 0,
+                                    payment: o.payment_method || o.payment || 'Pix',
+                                    status: o.status || 'Pedido Recebido',
+                                    date: formatOrderDate(o.created_at) || o.date || 'Hoje'
+                                };
+                            });
+
+                            if (silent && knownOrderIds.size > 0) {
+                                const newArrivals = mapped.filter(m => !knownOrderIds.has(String(m.id)));
+                                if (newArrivals.length > 0) {
+                                    playNewOrderSound();
+                                    const newest = newArrivals[0];
+                                    showToast('🔔 Novo Pedido Recebido!', `${newest.id} — ${newest.client}`);
+                                }
+                            }
+
+                            knownOrderIds = new Set(mapped.map(m => String(m.id)));
+                            orders = mapped;
+                            localStorage.setItem('encantos_orders', JSON.stringify(orders));
+                            updateAdminBadge();
+                        }
+                    }
+                } catch (e) {}
+            }
+            renderAdminOrdersDOM();
+        }
+
+        function renderAdminOrdersDOM() {
             const container = document.getElementById('admin-orders-list');
+            if (!container) return;
             container.innerHTML = '';
             document.getElementById('admin-order-count').innerText = orders.length;
             document.getElementById('admin-product-count').innerText = products.length;
@@ -1959,14 +2078,29 @@
             showToast('Produto Removido', 'O item foi excluído do cardápio.');
         }
 
-        function updateOrderStatus(index, newStatus) {
+        async function updateOrderStatus(index, newStatus) {
             if (!isAdminAuthenticated) {
                 openAdminLoginModal();
                 return;
             }
-            orders[index].status = newStatus;
+            const ord = orders[index];
+            if (!ord) return;
+            ord.status = newStatus;
             localStorage.setItem('encantos_orders', JSON.stringify(orders));
-            showToast('Status Atualizado', `Pedido ${orders[index].id} alterado para: ${newStatus}`);
+
+            const targetId = ord.rawId || String(ord.id).replace(/^#ENC-/i, '');
+            try {
+                await fetch(`${API_BASE}/orders/${encodeURIComponent(targetId)}/status`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${adminToken}`
+                    },
+                    body: JSON.stringify({ status: newStatus })
+                });
+            } catch (e) {}
+
+            showToast('Status Atualizado', `Pedido ${ord.id} alterado para: ${newStatus}`);
         }
 
         function updateAdminBadge() {
