@@ -1,0 +1,12 @@
+{
+  "name": "encantos-gourmet",
+  "version": "1.0.0",
+  "description": "Cardápio Digital Omnichannel & Gestão — Encantos Gourmet",
+  "main": "backend/src/server.js",
+  "scripts": {
+    "start": "node backend/src/server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

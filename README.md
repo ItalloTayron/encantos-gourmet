@@ -26,5 +26,5 @@ Sistema web completo de **Cardápio Digital Omnichannel** (Entrega, Retirada e C
    node backend/src/server.js
    ```
 3. Acesse no navegador:
-   - **Aplicação Completa:** `http://localhost:3000`
+   - **Aplicação Online (Render):** `https://encantos-gourmet-api.onrender.com`
 4. Configure suas credenciais de lojista copiando `backend/.env.example` para `backend/.env`.

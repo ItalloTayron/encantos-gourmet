@@ -73,7 +73,7 @@ async function handleRequest(req, rawRes) {
     return res.end();
   }
 
-  const parsedUrl = new URL(req.url || '/', `http://localhost:${PORT}`);
+  const parsedUrl = new URL(req.url || '/', `https://encantos-gourmet-api.onrender.com`);
   const pathname = parsedUrl.pathname || '/';
   req.query = Object.fromEntries(parsedUrl.searchParams.entries());
   req.params = {};
@@ -197,7 +197,7 @@ async function startServer() {
     console.log(`🍰 Encantos Gourmet — Cardápio Digital & Admin CMS`);
     console.log(`📍 São Luís de Montes Belos - GO (Rua Jabaquara 530, Centro)`);
     console.log(`🗄️  Modo de Persistência: ${db.getStorageMode()}`);
-    console.log(`🚀 Servidor rodando em: http://localhost:${PORT}`);
+    console.log(`🚀 Servidor rodando na porta ${PORT} (https://encantos-gourmet-api.onrender.com)`);
     console.log(`🔐 Login do Lojista: Usuário "${process.env.ADMIN_USER || 'admin'}" | Senha "${process.env.ADMIN_PASS || '1234'}"`);
     console.log('==================================================================');
   });
