@@ -880,8 +880,17 @@
         let currentFilter = 'all';
         let currentSearchQuery = '';
         let selectedProductForModal = null;
-        let isAdminAuthenticated = sessionStorage.getItem('encantos_admin_auth') === 'true';
         let adminToken = sessionStorage.getItem('encantos_admin_token') || '';
+        let isAdminAuthenticated = sessionStorage.getItem('encantos_admin_auth') === 'true' && Boolean(adminToken);
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
         let orders = JSON.parse(localStorage.getItem('encantos_orders')) || [
             {
                 id: '#ENC-1041',
@@ -1028,8 +1037,12 @@
 
                 if (res.ok) {
                     const data = await res.json();
+                    if (!data.token) {
+                        document.getElementById('admin-login-error').classList.remove('hidden');
+                        return;
+                    }
                     isAdminAuthenticated = true;
-                    adminToken = data.token || 'local-admin-token';
+                    adminToken = data.token;
                     sessionStorage.setItem('encantos_admin_auth', 'true');
                     sessionStorage.setItem('encantos_admin_token', adminToken);
                     closeAdminLoginModal();
@@ -1037,22 +1050,16 @@
                     switchTab('admin');
                     return;
                 } else {
-                    document.getElementById('admin-login-error').classList.remove('hidden');
+                    const errData = await res.json().catch(() => ({}));
+                    const errEl = document.getElementById('admin-login-error');
+                    errEl.querySelector('span').innerText = errData.error || 'Usuário ou senha incorretos. Acesso permitido apenas ao lojista.';
+                    errEl.classList.remove('hidden');
                     return;
                 }
             } catch (e) {
-                // Fallback caso aberto localmente sem servidor
-                if (username.toLowerCase() === 'admin' && (password === '1234' || password === 'encantos123')) {
-                    isAdminAuthenticated = true;
-                    adminToken = 'local-admin-token';
-                    sessionStorage.setItem('encantos_admin_auth', 'true');
-                    sessionStorage.setItem('encantos_admin_token', adminToken);
-                    closeAdminLoginModal();
-                    showToast('Acesso Liberado', 'Bem-vindo ao Painel do Lojista!');
-                    switchTab('admin');
-                } else {
-                    document.getElementById('admin-login-error').classList.remove('hidden');
-                }
+                const errEl = document.getElementById('admin-login-error');
+                errEl.querySelector('span').innerText = 'Servidor indisponível no momento. Tente novamente em instantes.';
+                errEl.classList.remove('hidden');
             }
         }
 
@@ -1319,15 +1326,15 @@
                 const div = document.createElement('div');
                 div.className = 'py-4 flex items-center justify-between gap-3';
                 div.innerHTML = `
-                    <img src="${item.image}" alt="${item.name}" class="w-16 h-16 rounded-xl object-cover border border-brand-200 shrink-0">
+                    <img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.name)}" class="w-16 h-16 rounded-xl object-cover border border-brand-200 shrink-0">
                     <div class="flex-1 min-w-0">
-                        <h4 class="font-bold text-sm text-brand-900 truncate">${item.name}</h4>
-                        <p class="text-[11px] text-brand-500 line-clamp-1">${item.details || ''}</p>
+                        <h4 class="font-bold text-sm text-brand-900 truncate">${escapeHtml(item.name)}</h4>
+                        <p class="text-[11px] text-brand-500 line-clamp-1">${escapeHtml(item.details || '')}</p>
                         <p class="text-xs font-bold text-gold mt-1">R$ ${(item.price * item.qty).toFixed(2).replace('.', ',')}</p>
                     </div>
                     <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
                         <button onclick="changeQty(${index}, -1)" class="w-7 h-7 bg-brand-100 hover:bg-brand-200 rounded-lg text-brand-900 flex items-center justify-center font-bold text-xs"><i class="fa-solid fa-minus"></i></button>
-                        <span class="text-sm font-bold text-brand-900 w-5 text-center">${item.qty}</span>
+                        <span class="text-sm font-bold text-brand-900 w-5 text-center">${Number(item.qty) || 1}</span>
                         <button onclick="changeQty(${index}, 1)" class="w-7 h-7 bg-brand-100 hover:bg-brand-200 rounded-lg text-brand-900 flex items-center justify-center font-bold text-xs"><i class="fa-solid fa-plus"></i></button>
                     </div>
                 `;
@@ -1532,8 +1539,8 @@
                     const label = document.createElement('label');
                     label.className = 'flex items-center space-x-2.5 p-3 border border-brand-200 rounded-xl cursor-pointer hover:bg-brand-50 min-w-0';
                     label.innerHTML = `
-                        <input type="checkbox" name="cake-recheio" class="cake-recheio accent-gold w-4 h-4 shrink-0" value="${r.name.replace(/"/g, '&quot;')}" ${idx === 0 ? 'checked' : ''}>
-                        <span class="break-words">${r.name}</span>
+                        <input type="checkbox" name="cake-recheio" class="cake-recheio accent-gold w-4 h-4 shrink-0" value="${escapeHtml(r.name)}" ${idx === 0 ? 'checked' : ''}>
+                        <span class="break-words">${escapeHtml(r.name)}</span>
                     `;
                     recheiosContainer.appendChild(label);
                 });
@@ -1568,16 +1575,16 @@
                     div.innerHTML = `
                         <div class="min-w-0 flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full shrink-0 ${isAvail ? 'bg-emerald-500' : 'bg-red-400'}"></span>
-                            <span class="text-sm font-medium ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${item.name}</span>
+                            <span class="text-sm font-medium ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${escapeHtml(item.name)}</span>
                         </div>
                         <div class="flex items-center justify-end gap-1.5 shrink-0">
-                            <button onclick="toggleCakeOption('massa', ${item.id})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                            <button onclick="toggleCakeOption('massa', ${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
                                 ${isAvail ? 'Disponível' : 'Esgotada'}
                             </button>
-                            <button onclick="editCakeOption('massa', ${item.id})" title="Editar nome" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
+                            <button onclick="editCakeOption('massa', ${Number(item.id)})" title="Editar nome" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
                                 <i class="fa-solid fa-pen"></i>
                             </button>
-                            <button onclick="deleteCakeOption('massa', ${item.id})" title="Remover" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
+                            <button onclick="deleteCakeOption('massa', ${Number(item.id)})" title="Remover" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
                                 <i class="fa-solid fa-trash"></i>
                             </button>
                         </div>
@@ -1597,16 +1604,16 @@
                     div.innerHTML = `
                         <div class="min-w-0 flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full shrink-0 ${isAvail ? 'bg-emerald-500' : 'bg-red-400'}"></span>
-                            <span class="text-sm font-medium ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${item.name}</span>
+                            <span class="text-sm font-medium ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${escapeHtml(item.name)}</span>
                         </div>
                         <div class="flex items-center justify-end gap-1.5 shrink-0">
-                            <button onclick="toggleCakeOption('recheio', ${item.id})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                            <button onclick="toggleCakeOption('recheio', ${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
                                 ${isAvail ? 'Disponível' : 'Esgotado'}
                             </button>
-                            <button onclick="editCakeOption('recheio', ${item.id})" title="Editar nome" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
+                            <button onclick="editCakeOption('recheio', ${Number(item.id)})" title="Editar nome" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
                                 <i class="fa-solid fa-pen"></i>
                             </button>
-                            <button onclick="deleteCakeOption('recheio', ${item.id})" title="Remover" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
+                            <button onclick="deleteCakeOption('recheio', ${Number(item.id)})" title="Remover" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
                                 <i class="fa-solid fa-trash"></i>
                             </button>
                         </div>
@@ -1695,7 +1702,7 @@
             orders.forEach((ord, index) => {
                 let itemsListHtml = '';
                 ord.items.forEach(it => {
-                    itemsListHtml += `<li class="text-xs text-brand-700">• ${it.qty}x ${it.name} (${it.details || ''})</li>`;
+                    itemsListHtml += `<li class="text-xs text-brand-700">• ${Number(it.qty) || 1}x ${escapeHtml(it.name)} (${escapeHtml(it.details || '')})</li>`;
                 });
 
                 const div = document.createElement('div');
@@ -1703,8 +1710,8 @@
                 div.innerHTML = `
                     <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-brand-200 pb-3">
                         <div>
-                            <span class="font-bold text-brand-900 text-lg">${ord.id}</span>
-                            <span class="text-xs text-brand-500 ml-2">${ord.date}</span>
+                            <span class="font-bold text-brand-900 text-lg">${escapeHtml(ord.id)}</span>
+                            <span class="text-xs text-brand-500 ml-2">${escapeHtml(ord.date)}</span>
                         </div>
                         <div class="flex items-center space-x-2">
                             <select onchange="updateOrderStatus(${index}, this.value)" class="text-xs p-2 border border-brand-200 rounded-lg font-bold bg-white text-brand-900 focus:outline-none">
@@ -1716,11 +1723,11 @@
                         </div>
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-brand-700">
-                        <div><strong class="text-brand-900">Cliente:</strong> ${ord.client} (${ord.phone})</div>
+                        <div><strong class="text-brand-900">Cliente:</strong> ${escapeHtml(ord.client)} (${escapeHtml(ord.phone)})</div>
                         <div><strong class="text-brand-900">Tipo:</strong> ${ord.type === 'delivery' ? 'Entrega' : ord.type === 'table' ? 'Consumo na Mesa' : 'Retirada'}</div>
-                        <div class="sm:col-span-2"><strong class="text-brand-900">Local/Endereço:</strong> ${ord.address}</div>
-                        <div><strong class="text-brand-900">Pagamento:</strong> ${ord.payment}</div>
-                        <div><strong class="text-brand-900">Total:</strong> R$ ${ord.total.toFixed(2).replace('.', ',')}</div>
+                        <div class="sm:col-span-2"><strong class="text-brand-900">Local/Endereço:</strong> ${escapeHtml(ord.address)}</div>
+                        <div><strong class="text-brand-900">Pagamento:</strong> ${escapeHtml(ord.payment)}</div>
+                        <div><strong class="text-brand-900">Total:</strong> R$ ${(Number(ord.total) || 0).toFixed(2).replace('.', ',')}</div>
                     </div>
                     <div class="pt-2 border-t border-brand-200">
                         <p class="text-[11px] font-bold uppercase text-brand-500 mb-1">Itens:</p>

@@ -112,12 +112,20 @@ exports.createOrder = async (req, res) => {
       resolvedAddress = /^mesa/i.test(rawTable) ? rawTable : `Mesa ${rawTable}`;
     }
 
-    const sanitizedItems = items.map((item) => ({
-      id: item.id,
-      name: String(item.name),
-      price: Number(item.price),
-      quantity: Math.max(1, Number(item.quantity) || 1)
-    }));
+    const catalog = await db.getProducts({ includeUnavailable: true });
+    const catalogById = new Map(catalog.map((p) => [Number(p.id), p]));
+
+    const sanitizedItems = items.slice(0, 50).map((item) => {
+      const dbProd = catalogById.get(Number(item.id));
+      const unitPrice = dbProd ? Number(dbProd.price) : Math.max(0, Number(item.price) || 0);
+      const qty = Math.min(999, Math.max(1, Math.floor(Number(item.quantity) || 1)));
+      return {
+        id: dbProd ? dbProd.id : String(item.id || 'custom').slice(0, 40),
+        name: String(dbProd ? dbProd.name : item.name || 'Item').trim().slice(0, 140),
+        price: unitPrice,
+        quantity: qty
+      };
+    });
 
     const calculatedTotal = sanitizedItems.reduce(
       (sum, item) => sum + item.price * item.quantity,

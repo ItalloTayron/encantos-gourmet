@@ -9,8 +9,33 @@ const orderController = require('./controllers/orderController');
 const PORT = Number(process.env.PORT) || 3000;
 const frontendDir = path.join(__dirname, '..', '..', 'frontend');
 
-// Sessões ativas do lojista em memória
-const activeAdminTokens = new Set();
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 horas
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
+const activeAdminTokens = new Map(); // token -> expiresAt
+const loginAttempts = new Map(); // ip -> { count, resetAt }
+
+function safeCompare(a, b) {
+  const bufA = crypto.createHash('sha256').update(String(a)).digest();
+  const bufB = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getClientIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (forwarded) return String(forwarded).split(',')[0].trim();
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function isRateLimited(ip) {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > 10;
+}
 
 function getAdminCredentials() {
   return {
@@ -22,7 +47,13 @@ function getAdminCredentials() {
 function isAuthorizedAdmin(req) {
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  return token && activeAdminTokens.has(token);
+  if (!token || !activeAdminTokens.has(token)) return false;
+  const expiresAt = activeAdminTokens.get(token);
+  if (Date.now() > expiresAt) {
+    activeAdminTokens.delete(token);
+    return false;
+  }
+  return true;
 }
 
 function createResAdapter(res) {
@@ -41,9 +72,15 @@ function createResAdapter(res) {
 }
 
 function parseJsonBody(req) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let raw = '';
+    let bytes = 0;
     req.on('data', (chunk) => {
+      bytes += chunk.length;
+      if (bytes > MAX_BODY_BYTES) {
+        req.destroy();
+        return reject(new Error('PAYLOAD_TOO_LARGE'));
+      }
       raw += chunk;
     });
     req.on('end', () => {
@@ -54,6 +91,7 @@ function parseJsonBody(req) {
         resolve({});
       }
     });
+    req.on('error', () => resolve({}));
   });
 }
 
@@ -79,7 +117,14 @@ async function handleRequest(req, rawRes) {
   req.params = {};
 
   if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
-    req.body = await parseJsonBody(req);
+    try {
+      req.body = await parseJsonBody(req);
+    } catch (err) {
+      if (err && err.message === 'PAYLOAD_TOO_LARGE') {
+        return res.status(413).json({ error: 'Payload excede o limite máximo permitido (2 MB).' });
+      }
+      req.body = {};
+    }
   } else {
     req.body = {};
   }
@@ -97,14 +142,23 @@ async function handleRequest(req, rawRes) {
 
   // Login exclusivo do Lojista
   if ((pathname === '/api/admin/login' || pathname === '/api/admin/auth') && req.method === 'POST') {
+    const clientIp = getClientIp(req);
+    if (isRateLimited(clientIp)) {
+      return res.status(429).json({
+        authenticated: false,
+        error: 'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.'
+      });
+    }
+
     const { username, password, pin } = req.body;
     const creds = getAdminCredentials();
-    const inputUser = String(username || 'admin').trim().toLowerCase();
+    const inputUser = String(username || '').trim().toLowerCase();
     const inputPass = String(password !== undefined ? password : pin || '').trim();
 
-    if (inputUser === creds.user && (inputPass === creds.pass || inputPass === 'encantos123')) {
-      const token = crypto.randomBytes(24).toString('hex');
-      activeAdminTokens.add(token);
+    if (safeCompare(inputUser, creds.user) && safeCompare(inputPass, creds.pass)) {
+      loginAttempts.delete(clientIp);
+      const token = crypto.randomBytes(32).toString('hex');
+      activeAdminTokens.set(token, Date.now() + SESSION_TTL_MS);
       return res.json({
         authenticated: true,
         token,
@@ -198,7 +252,7 @@ async function startServer() {
     console.log(`📍 São Luís de Montes Belos - GO (Rua Jabaquara 530, Centro)`);
     console.log(`🗄️  Modo de Persistência: ${db.getStorageMode()}`);
     console.log(`🚀 Servidor rodando na porta ${PORT} (https://encantos-gourmet-api.onrender.com)`);
-    console.log(`🔐 Login do Lojista: Usuário "${process.env.ADMIN_USER || 'admin'}" | Senha "${process.env.ADMIN_PASS || '1234'}"`);
+    console.log(`🔐 Login do Lojista configurado para o usuário: "${process.env.ADMIN_USER || 'admin'}"`);
     console.log('==================================================================');
   });
 }
