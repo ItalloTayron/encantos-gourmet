@@ -213,7 +213,8 @@
 
             <!-- Filter Category Buttons -->
             <div class="flex space-x-2 overflow-x-auto pb-2">
-                <button onclick="filterCategory('bolos')" class="cat-btn whitespace-nowrap shrink-0 px-5 py-2.5 rounded-xl text-sm font-semibold transition bg-brand-900 text-gold shadow" data-cat="bolos">Bolos & Tortas</button>
+                <button onclick="filterCategory('all')" class="cat-btn whitespace-nowrap shrink-0 px-5 py-2.5 rounded-xl text-sm font-semibold transition bg-brand-900 text-gold shadow" data-cat="all">Todos</button>
+                <button onclick="filterCategory('bolos')" class="cat-btn whitespace-nowrap shrink-0 px-5 py-2.5 rounded-xl text-sm font-semibold transition bg-white text-brand-700 hover:bg-brand-100 border border-brand-200" data-cat="bolos">Bolos & Tortas</button>
                 <button onclick="filterCategory('salgados')" class="cat-btn whitespace-nowrap shrink-0 px-5 py-2.5 rounded-xl text-sm font-semibold transition bg-white text-brand-700 hover:bg-brand-100 border border-brand-200" data-cat="salgados">Salgados & Assados</button>
                 <button onclick="filterCategory('doces')" class="cat-btn whitespace-nowrap shrink-0 px-5 py-2.5 rounded-xl text-sm font-semibold transition bg-white text-brand-700 hover:bg-brand-100 border border-brand-200" data-cat="doces">Doces Finos</button>
                 <button onclick="filterCategory('kits')" class="cat-btn whitespace-nowrap shrink-0 px-5 py-2.5 rounded-xl text-sm font-semibold transition bg-white text-brand-700 hover:bg-brand-100 border border-brand-200" data-cat="kits">Kits Festa & Buffet</button>
@@ -909,7 +910,7 @@
         ];
 
         let cart = [];
-        let currentFilter = 'bolos';
+        let currentFilter = 'all';
         let currentSearchQuery = '';
         let selectedProductForModal = null;
         let adminToken = sessionStorage.getItem('encantos_admin_token') || '';
@@ -1264,10 +1265,11 @@
 
         function applyFilters() {
             let filtered = products;
+            if (currentFilter !== 'all') {
+                filtered = filtered.filter(p => p.category === currentFilter);
+            }
             if (currentSearchQuery.trim() !== '') {
                 filtered = filtered.filter(p => p.name.toLowerCase().includes(currentSearchQuery) || p.desc.toLowerCase().includes(currentSearchQuery));
-            } else if (currentFilter !== 'all') {
-                filtered = filtered.filter(p => p.category === currentFilter);
             }
             renderProducts(filtered);
         }
