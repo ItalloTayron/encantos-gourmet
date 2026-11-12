@@ -10,7 +10,7 @@ function formatCurrencyBRL(value) {
 }
 
 function buildWhatsAppOrderUrl(order, whatsappNumber) {
-  const cleanPhone = String(whatsappNumber || process.env.WHATSAPP_NUMBER || '5564999999999').replace(/\D/g, '');
+  const cleanPhone = String(whatsappNumber || process.env.WHATSAPP_NUMBER || '5564992696610').replace(/\D/g, '');
 
   const deliveryLabels = {
     delivery: '🛵 Delivery (Entrega em São Luís de Montes Belos)',

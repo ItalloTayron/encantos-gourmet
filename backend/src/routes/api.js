@@ -10,7 +10,7 @@ router.get('/config', (req, res) => {
     store_name: process.env.STORE_NAME || 'Encantos Gourmet',
     city: 'São Luís de Montes Belos - Goiás',
     pickup_address: process.env.STORE_ADDRESS || 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO',
-    whatsapp_number: process.env.WHATSAPP_NUMBER || '5564999999999',
+    whatsapp_number: process.env.WHATSAPP_NUMBER || '5564992696610',
     storage_mode: db.getStorageMode()
   });
 });
