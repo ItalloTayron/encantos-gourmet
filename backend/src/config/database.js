@@ -29,7 +29,8 @@ const INITIAL_DATA = {
     { id: 1, name: 'Bolos & Tortas', slug: 'bolos' },
     { id: 2, name: 'Salgados & Assados', slug: 'salgados' },
     { id: 3, name: 'Doces Finos', slug: 'doces' },
-    { id: 4, name: 'Kits Festa & Buffet', slug: 'kits' }
+    { id: 4, name: 'Kits Festa & Buffet', slug: 'kits' },
+    { id: 5, name: 'Bebidas', slug: 'bebidas' }
   ],
   products: [
     {
@@ -117,6 +118,28 @@ const INITIAL_DATA = {
       price: 350.00,
       image_url: 'https://images.unsplash.com/photo-1555244162-803834f70033?auto=format&fit=crop&w=600&q=80',
       options: [],
+      available: true,
+      created_at: new Date().toISOString()
+    },
+    {
+      id: 9,
+      category_id: 5,
+      name: 'Suco Natural da Fruta 500ml',
+      description: 'Suco natural fresquinho feito na hora (Laranja, Maracujá, Acerola ou Morango com Leite).',
+      price: 12.00,
+      image_url: 'https://images.unsplash.com/photo-1613478223719-2ab802602423?auto=format&fit=crop&w=600&q=80',
+      options: [{ name: 'Sabor', choices: ['Laranja Natural', 'Maracujá', 'Acerola', 'Morango'] }],
+      available: true,
+      created_at: new Date().toISOString()
+    },
+    {
+      id: 10,
+      category_id: 5,
+      name: 'Refrigerante Lata 350ml',
+      description: 'Bebida gelada em lata 350ml (Coca-Cola, Coca-Cola Zero, Guaraná Antarctica ou Fanta).',
+      price: 6.50,
+      image_url: 'https://images.unsplash.com/photo-1622483767028-3f66f32aef97?auto=format&fit=crop&w=600&q=80',
+      options: [{ name: 'Opção', choices: ['Coca-Cola Original', 'Coca-Cola Sem Açúcar', 'Guaraná Antarctica', 'Fanta Laranja'] }],
       available: true,
       created_at: new Date().toISOString()
     }

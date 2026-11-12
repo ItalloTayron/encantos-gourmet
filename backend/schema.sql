@@ -43,10 +43,11 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'Pedido R
 -- ============================================================================
 
 INSERT INTO categories (name, slug) VALUES
-    ('Salgados Finos', 'salgados-finos'),
     ('Bolos & Tortas', 'bolos'),
-    ('Doces Finos', 'doces-finos'),
-    ('Buffet & Kits Festa', 'buffet')
+    ('Salgados & Assados', 'salgados'),
+    ('Doces Finos', 'doces'),
+    ('Kits Festa & Buffet', 'kits'),
+    ('Bebidas', 'bebidas')
 ON CONFLICT (slug) DO NOTHING;
 
 -- Inserção inicial de produtos caso a tabela esteja vazia
