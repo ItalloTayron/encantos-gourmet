@@ -341,10 +341,16 @@
                             </div>
                             <div>
                                 <h4 class="font-bold text-brand-900">Canais Oficiais</h4>
-                                <p class="text-sm text-brand-600 mt-1 space-y-1">
-                                    <span class="block">WhatsApp: <a href="https://wa.me/5564992696610" target="_blank" rel="noopener noreferrer" class="text-brand-800 font-semibold hover:text-gold hover:underline transition">(64) 9 9269-6610</a></span>
-                                    <span class="block">Instagram: <a href="https://www.instagram.com/encantosgourmetgo" target="_blank" rel="noopener noreferrer" class="text-brand-800 font-semibold hover:text-gold hover:underline transition">@encantosgourmetgo</a></span>
-                                </p>
+                                <div class="mt-2.5 flex flex-col sm:flex-row flex-wrap gap-2.5">
+                                    <a href="https://wa.me/5564992696610" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl bg-brand-900 hover:bg-brand-800 text-gold border border-brand-800 hover:border-gold text-xs font-bold shadow-sm hover:shadow-md transition">
+                                        <i class="fa-brands fa-whatsapp text-base"></i>
+                                        <span>WhatsApp: (64) 9 9269-6610</span>
+                                    </a>
+                                    <a href="https://www.instagram.com/encantosgourmetgo" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center space-x-2 px-4 py-2.5 rounded-xl bg-brand-100 hover:bg-brand-200 text-brand-900 border border-brand-300 text-xs font-bold shadow-sm hover:shadow-md transition">
+                                        <i class="fa-brands fa-instagram text-base text-brand-800"></i>
+                                        <span>@encantosgourmetgo</span>
+                                    </a>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -480,17 +486,37 @@
                     Transformando cada comemoração em momentos inesquecíveis com sabor, elegância e carinho em São Luís de Montes Belos - GO.
                 </p>
             </div>
-            <div class="space-y-2">
-                <h4 class="font-bold text-brand-100 uppercase text-xs tracking-wider">Contato & Redes</h4>
-                <p><a href="https://www.instagram.com/encantosgourmetgo" target="_blank" rel="noopener noreferrer" class="hover:text-gold transition inline-flex items-center"><i class="fa-brands fa-instagram text-gold mr-2"></i> @encantosgourmetgo</a></p>
-                <p><a href="https://wa.me/5564992696610" target="_blank" rel="noopener noreferrer" class="hover:text-gold transition inline-flex items-center"><i class="fa-brands fa-whatsapp text-gold mr-2"></i> (64) 9 9269-6610</a></p>
-                <p><i class="fa-solid fa-location-dot text-gold mr-2"></i> Rua Jabaquara 530, Centro</p>
+            <div class="space-y-2.5">
+                <h4 class="font-bold text-brand-100 uppercase text-xs tracking-wider mb-3">Contato & Redes</h4>
+                <div>
+                    <a href="https://www.instagram.com/encantosgourmetgo" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-3.5 py-2 rounded-xl bg-brand-900 hover:bg-brand-800 border border-brand-700 hover:border-gold text-brand-100 hover:text-gold text-xs font-semibold shadow-sm transition">
+                        <i class="fa-brands fa-instagram text-gold mr-2 text-sm"></i> @encantosgourmetgo
+                    </a>
+                </div>
+                <div>
+                    <a href="https://wa.me/5564992696610" target="_blank" rel="noopener noreferrer" class="inline-flex items-center px-3.5 py-2 rounded-xl bg-brand-900 hover:bg-brand-800 border border-brand-700 hover:border-gold text-brand-100 hover:text-gold text-xs font-semibold shadow-sm transition">
+                        <i class="fa-brands fa-whatsapp text-gold mr-2 text-sm"></i> (64) 9 9269-6610
+                    </a>
+                </div>
+                <p class="pt-1 text-xs text-brand-300"><i class="fa-solid fa-location-dot text-gold mr-2"></i> Rua Jabaquara 530, Centro</p>
             </div>
-            <div class="space-y-2">
-                <h4 class="font-bold text-brand-100 uppercase text-xs tracking-wider">Atendimento Rápido</h4>
-                <p><button onclick="switchTab('montar-bolo')" class="hover:text-gold transition">Personalizador de Bolos</button></p>
-                <p><button onclick="switchTab('cardapio')" class="hover:text-gold transition">Cardápio Online</button></p>
-                <p><button onclick="switchTab('admin')" class="hover:text-gold transition">Área do Lojista</button></p>
+            <div class="space-y-2.5">
+                <h4 class="font-bold text-brand-100 uppercase text-xs tracking-wider mb-3">Atendimento Rápido</h4>
+                <div>
+                    <button onclick="switchTab('montar-bolo')" class="inline-flex items-center px-3.5 py-2 rounded-xl bg-brand-900 hover:bg-brand-800 border border-brand-700 hover:border-gold text-brand-100 hover:text-gold text-xs font-semibold shadow-sm transition">
+                        <i class="fa-solid fa-wand-magic-sparkles text-gold mr-2 text-xs"></i> Personalizador de Bolos
+                    </button>
+                </div>
+                <div>
+                    <button onclick="switchTab('cardapio')" class="inline-flex items-center px-3.5 py-2 rounded-xl bg-brand-900 hover:bg-brand-800 border border-brand-700 hover:border-gold text-brand-100 hover:text-gold text-xs font-semibold shadow-sm transition">
+                        <i class="fa-solid fa-utensils text-gold mr-2 text-xs"></i> Cardápio Online
+                    </button>
+                </div>
+                <div>
+                    <button onclick="switchTab('admin')" class="inline-flex items-center px-3.5 py-2 rounded-xl bg-brand-900 hover:bg-brand-800 border border-brand-700 hover:border-gold text-brand-100 hover:text-gold text-xs font-semibold shadow-sm transition">
+                        <i class="fa-solid fa-lock text-gold mr-2 text-xs"></i> Área do Lojista
+                    </button>
+                </div>
             </div>
         </div>
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 pt-6 border-t border-brand-900 text-center text-xs text-brand-500">
