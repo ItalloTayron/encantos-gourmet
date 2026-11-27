@@ -525,7 +525,7 @@
     </footer>
 
     <!-- CART SLIDE-OVER DRAWER -->
-    <div id="cart-drawer" class="fixed inset-0 z-50 overflow-hidden hidden">
+    <div id="cart-drawer" role="dialog" aria-modal="true" aria-label="Sua Sacola Gourmet" class="fixed inset-0 z-50 overflow-hidden hidden">
         <div class="absolute inset-0 bg-brand-950/70 backdrop-blur-sm transition-opacity" onclick="toggleCartDrawer(false)"></div>
         <div class="absolute inset-y-0 right-0 max-w-full flex pl-0 sm:pl-10">
             <div class="w-screen max-w-md bg-white shadow-2xl flex flex-col justify-between">
@@ -534,7 +534,7 @@
                         <i class="fa-solid fa-bag-shopping text-gold text-lg"></i>
                         <h3 class="font-serif text-lg font-bold">Sua Sacola Gourmet</h3>
                     </div>
-                    <button onclick="toggleCartDrawer(false)" class="text-brand-300 hover:text-white p-2">
+                    <button onclick="toggleCartDrawer(false)" aria-label="Fechar sacola" class="text-brand-300 hover:text-white p-2">
                         <i class="fa-solid fa-xmark text-xl"></i>
                     </button>
                 </div>
@@ -568,12 +568,12 @@
     </div>
 
     <!-- PRODUCT DETAIL MODAL -->
-    <div id="product-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div id="product-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
         <div class="absolute inset-0 bg-brand-950/70 backdrop-blur-sm" onclick="closeProductModal()"></div>
         <div class="relative bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-brand-200 z-10 flex flex-col max-h-[90vh]">
             <div class="relative h-56 bg-brand-100">
                 <img id="modal-img" src="" alt="Produto" class="w-full h-full object-cover">
-                <button onclick="closeProductModal()" class="absolute top-4 right-4 bg-brand-950/70 hover:bg-brand-950 text-white w-9 h-9 rounded-full flex items-center justify-center transition">
+                <button onclick="closeProductModal()" aria-label="Fechar detalhes do produto" class="absolute top-4 right-4 bg-brand-950/70 hover:bg-brand-950 text-white w-9 h-9 rounded-full flex items-center justify-center transition">
                     <i class="fa-solid fa-xmark"></i>
                 </button>
             </div>
@@ -587,7 +587,7 @@
                 <div id="modal-options-container" class="space-y-4 pt-2"></div>
 
                 <div>
-                    <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Observações especiais para o preparo</label>
+                    <label for="modal-observacao" class="block text-xs font-bold uppercase text-brand-700 mb-1">Observações especiais para o preparo</label>
                     <textarea id="modal-observacao" placeholder="Ex: Retirar cobertura, escrever parabéns, etc." class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold"></textarea>
                 </div>
             </div>
@@ -605,7 +605,7 @@
     </div>
 
     <!-- CHECKOUT MODAL -->
-    <div id="checkout-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div id="checkout-modal" role="dialog" aria-modal="true" aria-label="Finalizar Pedido" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
         <div class="absolute inset-0 bg-brand-950/70 backdrop-blur-sm" onclick="closeCheckoutModal()"></div>
         <div class="relative bg-white rounded-3xl max-w-xl w-full overflow-hidden shadow-2xl border border-brand-200 z-10 flex flex-col max-h-[90vh]">
             <div class="p-6 bg-brand-900 text-brand-100 flex items-center justify-between border-b border-brand-800">
@@ -613,23 +613,23 @@
                     <i class="fa-solid fa-credit-card text-gold text-lg"></i>
                     <h3 class="font-serif text-lg font-bold">Finalizar Pedido • Encantos Gourmet</h3>
                 </div>
-                <button onclick="closeCheckoutModal()" class="text-brand-300 hover:text-white p-2">
+                <button onclick="closeCheckoutModal()" aria-label="Fechar finalização de pedido" class="text-brand-300 hover:text-white p-2">
                     <i class="fa-solid fa-xmark text-xl"></i>
                 </button>
             </div>
             <div class="p-6 overflow-y-auto space-y-6 flex-1">
                 <form id="checkout-form" onsubmit="submitOrder(event)" class="space-y-4">
                     <div>
-                        <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Seu Nome Completo</label>
+                        <label for="client-name" class="block text-xs font-bold uppercase text-brand-700 mb-1">Seu Nome Completo</label>
                         <input type="text" id="client-name" required placeholder="Ex: Maria Silva" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
                     </div>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Telefone / WhatsApp</label>
+                            <label for="client-phone" class="block text-xs font-bold uppercase text-brand-700 mb-1">Telefone / WhatsApp</label>
                             <input type="text" id="client-phone" required placeholder="(64) 99999-9999" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Tipo de Atendimento</label>
+                            <label for="order-type" class="block text-xs font-bold uppercase text-brand-700 mb-1">Tipo de Atendimento</label>
                             <select id="order-type" onchange="toggleDeliveryFields()" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold bg-white">
                                 <option value="delivery">Entrega em Domicílio (SLMB)</option>
                                 <option value="retirada">Retirada na Loja (Rua Jabaquara, 530)</option>
@@ -640,12 +640,12 @@
 
                     <div id="delivery-address-container" class="space-y-4">
                         <div>
-                            <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Endereço (Rua e Número)</label>
-                            <input type="text" id="client-address" placeholder="Ex: Rua Goiás, 142 - Centro" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
+                            <label for="client-address" class="block text-xs font-bold uppercase text-brand-700 mb-1">Endereço (Rua e Número)</label>
+                            <input type="text" id="client-address" required placeholder="Ex: Rua Goiás, 142 - Centro" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
                         </div>
                         <div>
-                            <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Bairro em São Luís de Montes Belos</label>
-                            <select id="client-neighborhood" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold bg-white">
+                            <label for="client-neighborhood" class="block text-xs font-bold uppercase text-brand-700 mb-1">Bairro em São Luís de Montes Belos</label>
+                            <select id="client-neighborhood" onchange="toggleDeliveryFields()" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold bg-white">
                                 <option value="Centro">Centro (R$ 5,00)</option>
                                 <option value="Bairro Aeroporto">Bairro Aeroporto (R$ 7,00)</option>
                                 <option value="Vila Aurora">Vila Aurora (R$ 7,00)</option>
@@ -656,12 +656,12 @@
                     </div>
 
                     <div id="table-number-container" class="hidden">
-                        <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Número da Mesa (Consumo no Local)</label>
+                        <label for="client-table" class="block text-xs font-bold uppercase text-brand-700 mb-1">Número da Mesa (Consumo no Local)</label>
                         <input type="text" id="client-table" placeholder="Ex: Mesa 02" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
                     </div>
 
                     <div>
-                        <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Forma de Pagamento</label>
+                        <label for="payment-method" class="block text-xs font-bold uppercase text-brand-700 mb-1">Forma de Pagamento</label>
                         <select id="payment-method" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold bg-white">
                             <option value="Pix">PIX (Aprovação Imediata)</option>
                             <option value="Cartão de Crédito">Cartão de Crédito (Maquininha)</option>
@@ -695,7 +695,7 @@
     </div>
 
     <!-- ADMIN LOGIN MODAL (ACESSO EXCLUSIVO DO LOJISTA) -->
-    <div id="admin-login-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div id="admin-login-modal" role="dialog" aria-modal="true" aria-label="Acesso Restrito ao Lojista" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
         <div class="absolute inset-0 bg-brand-950/75 backdrop-blur-sm" onclick="closeAdminLoginModal()"></div>
         <div class="relative bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-brand-200 z-10">
             <div class="p-6 bg-brand-900 text-brand-100 flex items-center justify-between border-b border-brand-800">
@@ -708,13 +708,13 @@
                         <p class="text-[11px] text-brand-300">Somente proprietários podem alterar o cardápio</p>
                     </div>
                 </div>
-                <button onclick="closeAdminLoginModal()" class="text-brand-300 hover:text-white p-2">
+                <button onclick="closeAdminLoginModal()" aria-label="Fechar login do lojista" class="text-brand-300 hover:text-white p-2">
                     <i class="fa-solid fa-xmark text-xl"></i>
                 </button>
             </div>
             <form onsubmit="submitAdminLogin(event)" class="p-6 space-y-4">
                 <div>
-                    <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Usuário do Lojista</label>
+                    <label for="admin-login-user" class="block text-xs font-bold uppercase text-brand-700 mb-1">Usuário do Lojista</label>
                     <div class="relative">
                         <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-brand-400">
                             <i class="fa-solid fa-user"></i>
@@ -723,13 +723,13 @@
                     </div>
                 </div>
                 <div>
-                    <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Senha de Acesso</label>
+                    <label for="admin-login-pass" class="block text-xs font-bold uppercase text-brand-700 mb-1">Senha de Acesso</label>
                     <div class="relative">
                         <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-brand-400">
                             <i class="fa-solid fa-key"></i>
                         </span>
                         <input type="password" id="admin-login-pass" required placeholder="Digite sua senha..." class="w-full pl-10 pr-10 py-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold bg-brand-50/50">
-                        <button type="button" onclick="togglePasswordVisibility()" class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-brand-400 hover:text-brand-700">
+                        <button type="button" onclick="togglePasswordVisibility()" aria-label="Mostrar ou ocultar senha" class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-brand-400 hover:text-brand-700">
                             <i id="admin-pass-eye" class="fa-solid fa-eye"></i>
                         </button>
                     </div>
@@ -754,24 +754,24 @@
     </div>
 
     <!-- ADMIN PRODUCT CRUD MODAL -->
-    <div id="admin-product-modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div id="admin-product-modal" role="dialog" aria-modal="true" aria-labelledby="admin-prod-modal-title" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
         <div class="absolute inset-0 bg-brand-950/70 backdrop-blur-sm" onclick="closeAdminProductModal()"></div>
         <div class="relative bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-brand-200 z-10 flex flex-col max-h-[90vh]">
             <div class="p-6 bg-brand-900 text-brand-100 flex items-center justify-between border-b border-brand-800">
                 <h3 id="admin-prod-modal-title" class="font-serif text-lg font-bold text-gold">Novo Produto no Cardápio</h3>
-                <button onclick="closeAdminProductModal()" class="text-brand-300 hover:text-white p-2">
+                <button onclick="closeAdminProductModal()" aria-label="Fechar cadastro de produto" class="text-brand-300 hover:text-white p-2">
                     <i class="fa-solid fa-xmark text-xl"></i>
                 </button>
             </div>
             <form onsubmit="saveAdminProduct(event)" class="p-6 overflow-y-auto space-y-4">
                 <input type="hidden" id="admin-prod-id">
                 <div>
-                    <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Nome do Produto</label>
+                    <label for="admin-prod-name" class="block text-xs font-bold uppercase text-brand-700 mb-1">Nome do Produto</label>
                     <input type="text" id="admin-prod-name" required placeholder="Ex: Bolo Red Velvet Artesanal" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Categoria</label>
+                        <label for="admin-prod-category" class="block text-xs font-bold uppercase text-brand-700 mb-1">Categoria</label>
                         <select id="admin-prod-category" class="w-full p-3 border border-brand-200 rounded-xl text-sm bg-white focus:outline-none focus:border-gold">
                             <option value="bolos">Bolos & Tortas</option>
                             <option value="salgados">Salgados & Assados</option>
@@ -781,12 +781,12 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Preço (R$)</label>
+                        <label for="admin-prod-price" class="block text-xs font-bold uppercase text-brand-700 mb-1">Preço (R$)</label>
                         <input type="number" step="0.01" min="0.5" id="admin-prod-price" required placeholder="95.00" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
                     </div>
                 </div>
                 <div>
-                    <label class="block text-xs font-bold uppercase text-brand-700 mb-1">Descrição</label>
+                    <label for="admin-prod-desc" class="block text-xs font-bold uppercase text-brand-700 mb-1">Descrição</label>
                     <textarea id="admin-prod-desc" rows="2" placeholder="Descreva ingredientes e detalhes..." class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold"></textarea>
                 </div>
                 <div>
@@ -1207,15 +1207,15 @@
                 card.onclick = () => openProductModal(prod.id);
                 card.innerHTML = `
                     <div class="relative h-44 overflow-hidden bg-brand-100">
-                        <img src="${prod.image}" alt="${prod.name}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" onerror="this.src='https://placehold.co/600x400/f4efe6/684d30?text=Encantos+Gourmet'">
+                        <img src="${escapeHtml(prod.image)}" alt="${escapeHtml(prod.name)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" onerror="this.src='https://placehold.co/600x400/f4efe6/684d30?text=Encantos+Gourmet'">
                     </div>
                     <div class="p-4 flex-1 flex flex-col justify-between space-y-3">
                         <div>
-                            <h4 class="font-serif font-bold text-brand-900 text-base group-hover:text-gold transition">${prod.name}</h4>
-                            <p class="text-xs text-brand-600 mt-1 line-clamp-2">${prod.desc}</p>
+                            <h4 class="font-serif font-bold text-brand-900 text-base group-hover:text-gold transition">${escapeHtml(prod.name)}</h4>
+                            <p class="text-xs text-brand-600 mt-1 line-clamp-2">${escapeHtml(prod.desc)}</p>
                         </div>
                         <div class="flex items-center justify-between pt-2 border-t border-brand-100">
-                            <span class="font-bold text-brand-900 text-base">R$ ${prod.price.toFixed(2).replace('.', ',')}</span>
+                            <span class="font-bold text-brand-900 text-base">R$ ${(Number(prod.price) || 0).toFixed(2).replace('.', ',')}</span>
                             <span class="text-xs font-bold text-gold uppercase tracking-wider">Pedir <i class="fa-solid fa-plus ml-1"></i></span>
                         </div>
                     </div>
@@ -1244,23 +1244,23 @@
                 const card = document.createElement('div');
                 card.className = 'bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-xl transition border border-brand-200 flex flex-col justify-between group';
                 card.innerHTML = `
-                    <div class="relative h-48 overflow-hidden bg-brand-100 cursor-pointer" onclick="openProductModal(${prod.id})">
-                        <img src="${prod.image}" alt="${prod.name}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" onerror="this.src='https://placehold.co/600x400/f4efe6/684d30?text=Encantos+Gourmet'">
+                    <div class="relative h-48 overflow-hidden bg-brand-100 cursor-pointer" onclick="openProductModal(${Number(prod.id)})">
+                        <img src="${escapeHtml(prod.image)}" alt="${escapeHtml(prod.name)}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" onerror="this.src='https://placehold.co/600x400/f4efe6/684d30?text=Encantos+Gourmet'">
                         <span class="absolute top-3 right-3 bg-brand-900/90 backdrop-blur-sm text-gold text-xs font-bold px-2.5 py-1 rounded-full uppercase tracking-wider">
-                            ${prod.category}
+                            ${escapeHtml(prod.category)}
                         </span>
                     </div>
                     <div class="p-5 flex-1 flex flex-col justify-between space-y-4">
                         <div>
-                            <h3 class="font-serif font-bold text-brand-900 text-lg group-hover:text-gold transition cursor-pointer" onclick="openProductModal(${prod.id})">${prod.name}</h3>
-                            <p class="text-xs text-brand-600 mt-1 line-clamp-2">${prod.desc}</p>
+                            <h3 class="font-serif font-bold text-brand-900 text-lg group-hover:text-gold transition cursor-pointer" onclick="openProductModal(${Number(prod.id)})">${escapeHtml(prod.name)}</h3>
+                            <p class="text-xs text-brand-600 mt-1 line-clamp-2">${escapeHtml(prod.desc)}</p>
                         </div>
                         <div class="flex items-center justify-between pt-2 border-t border-brand-100">
                             <div>
                                 <span class="text-[10px] text-brand-500 uppercase block">Valor</span>
-                                <span class="font-bold text-brand-900 text-lg">R$ ${prod.price.toFixed(2).replace('.', ',')}</span>
+                                <span class="font-bold text-brand-900 text-lg">R$ ${(Number(prod.price) || 0).toFixed(2).replace('.', ',')}</span>
                             </div>
-                            <button onclick="openProductModal(${prod.id})" class="bg-brand-900 hover:bg-brand-800 text-gold px-4 py-2.5 rounded-xl text-xs font-bold shadow transition flex items-center space-x-1.5">
+                            <button onclick="openProductModal(${Number(prod.id)})" class="bg-brand-900 hover:bg-brand-800 text-gold px-4 py-2.5 rounded-xl text-xs font-bold shadow transition flex items-center space-x-1.5">
                                 <i class="fa-solid fa-plus"></i>
                                 <span>Adicionar</span>
                             </button>
@@ -1303,6 +1303,28 @@
             renderProducts(filtered);
         }
 
+        function getSelectedModalPrice() {
+            if (!selectedProductForModal) return 0;
+            let resolvedPrice = Number(selectedProductForModal.price) || 0;
+            if (selectedProductForModal.options && selectedProductForModal.options.length > 0) {
+                selectedProductForModal.options.forEach((opt, idx) => {
+                    const selectEl = document.getElementById(`modal-opt-${idx}`);
+                    const val = selectEl && selectEl.value ? String(selectEl.value) : (opt.choices && opt.choices[0] ? String(opt.choices[0]) : '');
+                    const priceMatch = val.match(/R\$\s*(\d+(?:[.,]\d{1,2})?)/i);
+                    if (priceMatch) {
+                        resolvedPrice = Number(priceMatch[1].replace(',', '.'));
+                    }
+                });
+            }
+            return resolvedPrice;
+        }
+
+        function updateModalPrice() {
+            if (!selectedProductForModal) return;
+            const currentPrice = getSelectedModalPrice();
+            document.getElementById('modal-price').innerText = `R$ ${currentPrice.toFixed(2).replace('.', ',')}`;
+        }
+
         function openProductModal(id) {
             selectedProductForModal = products.find(p => p.id === id);
             if (!selectedProductForModal) return;
@@ -1319,15 +1341,20 @@
 
             if (selectedProductForModal.options && selectedProductForModal.options.length > 0) {
                 selectedProductForModal.options.forEach((opt, idx) => {
-                    let html = `<div class="space-y-1"><label class="block text-xs font-bold uppercase text-brand-700">${opt.name}</label><select id="modal-opt-${idx}" class="w-full p-3 border border-brand-200 rounded-xl text-sm bg-white focus:outline-none focus:border-gold">`;
+                    let html = `<div class="space-y-1"><label for="modal-opt-${idx}" class="block text-xs font-bold uppercase text-brand-700">${escapeHtml(opt.name)}</label><select id="modal-opt-${idx}" onchange="updateModalPrice()" class="w-full p-3 border border-brand-200 rounded-xl text-sm bg-white focus:outline-none focus:border-gold">`;
                     opt.choices.forEach(ch => {
-                        html += `<option value="${ch}">${ch}</option>`;
+                        html += `<option value="${escapeHtml(ch)}">${escapeHtml(ch)}</option>`;
                     });
                     html += `</select></div>`;
                     optContainer.innerHTML += html;
+                    const selEl = document.getElementById(`modal-opt-${idx}`);
+                    if (selEl && !selEl.value && opt.choices && opt.choices[0]) {
+                        selEl.value = opt.choices[0];
+                    }
                 });
             }
 
+            updateModalPrice();
             document.getElementById('product-modal').classList.remove('hidden');
         }
 
@@ -1339,12 +1366,16 @@
         function addModalItemToCart() {
             if (!selectedProductForModal) return;
 
+            const productName = selectedProductForModal.name;
+            const resolvedPrice = getSelectedModalPrice();
+
             let selectedOptionsStr = '';
             if (selectedProductForModal.options && selectedProductForModal.options.length > 0) {
                 selectedProductForModal.options.forEach((opt, idx) => {
                     const selectEl = document.getElementById(`modal-opt-${idx}`);
-                    if (selectEl) {
-                        selectedOptionsStr += `${opt.name}: ${selectEl.value}; `;
+                    const chosenVal = selectEl && selectEl.value ? selectEl.value : (opt.choices && opt.choices[0] ? opt.choices[0] : '');
+                    if (chosenVal) {
+                        selectedOptionsStr += `${opt.name}: ${chosenVal}; `;
                     }
                 });
             }
@@ -1357,8 +1388,8 @@
             const cartItem = {
                 cartId: Date.now() + Math.random(),
                 id: selectedProductForModal.id,
-                name: selectedProductForModal.name,
-                price: selectedProductForModal.price,
+                name: productName,
+                price: resolvedPrice,
                 details: selectedOptionsStr,
                 image: selectedProductForModal.image,
                 qty: 1
@@ -1367,13 +1398,21 @@
             cart.push(cartItem);
             updateCartUI();
             closeProductModal();
-            showToast('Adicionado', `${selectedProductForModal.name} foi adicionado à sacola.`);
+            showToast('Adicionado', `${productName} foi adicionado à sacola.`);
         }
 
         function updateCustomCakePrice() {
             const selectedSizeRadio = document.querySelector('input[name="cake-size"]:checked');
             const basePrice = selectedSizeRadio ? parseFloat(selectedSizeRadio.dataset.price) : 95;
             document.getElementById('custom-cake-price').innerText = `R$ ${basePrice.toFixed(2).replace('.', ',')}`;
+        }
+
+        function enforceMaxRecheios(checkboxEl) {
+            const checked = document.querySelectorAll('input[name="cake-recheio"]:checked');
+            if (checked.length > 2 && checkboxEl) {
+                checkboxEl.checked = false;
+                showToast('Limite de Recheios', 'Selecione no máximo 2 recheios para o seu bolo.');
+            }
         }
 
         function addCustomCakeToCart() {
@@ -1387,6 +1426,10 @@
             const recheiosChecked = document.querySelectorAll('input[name="cake-recheio"]:checked');
             let recheiosArr = [];
             recheiosChecked.forEach(ch => recheiosArr.push(ch.value));
+            if (recheiosArr.length > 2) {
+                recheiosArr = recheiosArr.slice(0, 2);
+                showToast('Limite de Recheios', 'Foram considerados os 2 primeiros recheios selecionados.');
+            }
             const recheiosStr = recheiosArr.length > 0 ? recheiosArr.join(', ') : 'Ninho com Morango';
 
             const details = `Tamanho: ${sizeText} | Massa: ${massa} | Recheios: ${recheiosStr} | Tema: ${tema}`;
@@ -1451,9 +1494,9 @@
                         <p class="text-xs font-bold text-gold mt-1">R$ ${(item.price * item.qty).toFixed(2).replace('.', ',')}</p>
                     </div>
                     <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
-                        <button onclick="changeQty(${index}, -1)" class="w-7 h-7 bg-brand-100 hover:bg-brand-200 rounded-lg text-brand-900 flex items-center justify-center font-bold text-xs"><i class="fa-solid fa-minus"></i></button>
+                        <button onclick="changeQty(${index}, -1)" aria-label="Diminuir quantidade" class="w-7 h-7 bg-brand-100 hover:bg-brand-200 rounded-lg text-brand-900 flex items-center justify-center font-bold text-xs"><i class="fa-solid fa-minus"></i></button>
                         <span class="text-sm font-bold text-brand-900 w-5 text-center">${Number(item.qty) || 1}</span>
-                        <button onclick="changeQty(${index}, 1)" class="w-7 h-7 bg-brand-100 hover:bg-brand-200 rounded-lg text-brand-900 flex items-center justify-center font-bold text-xs"><i class="fa-solid fa-plus"></i></button>
+                        <button onclick="changeQty(${index}, 1)" aria-label="Aumentar quantidade" class="w-7 h-7 bg-brand-100 hover:bg-brand-200 rounded-lg text-brand-900 flex items-center justify-center font-bold text-xs"><i class="fa-solid fa-plus"></i></button>
                     </div>
                 `;
                 container.appendChild(div);
@@ -1493,16 +1536,28 @@
             document.getElementById('checkout-modal').classList.add('hidden');
         }
 
+        function getNeighborhoodDeliveryFee(neighborhood) {
+            const n = String(neighborhood || 'Centro');
+            if (/Setor Sul|Outros Bairros/i.test(n)) return 8.00;
+            if (/Bairro Aeroporto|Vila Aurora/i.test(n)) return 7.00;
+            return 5.00;
+        }
+
         function toggleDeliveryFields() {
             const type = document.getElementById('order-type').value;
             const addressContainer = document.getElementById('delivery-address-container');
             const tableContainer = document.getElementById('table-number-container');
+            const addressInput = document.getElementById('client-address');
+            const neighborhoodSelect = document.getElementById('client-neighborhood');
 
             addressContainer.style.display = type === 'delivery' ? 'block' : 'none';
             tableContainer.classList.toggle('hidden', type !== 'table');
+            if (addressInput) addressInput.required = (type === 'delivery');
 
             let subtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-            let deliveryFee = type === 'delivery' ? 5.00 : 0.00;
+            let deliveryFee = type === 'delivery'
+                ? getNeighborhoodDeliveryFee(neighborhoodSelect ? neighborhoodSelect.value : 'Centro')
+                : 0.00;
             let total = subtotal + deliveryFee;
 
             document.getElementById('checkout-subtotal').innerText = `R$ ${subtotal.toFixed(2).replace('.', ',')}`;
@@ -1518,10 +1573,15 @@
             const orderType = document.getElementById('order-type').value;
             const neighborhood = document.getElementById('client-neighborhood').value;
             const tableNum = document.getElementById('client-table').value;
+            const streetAddress = document.getElementById('client-address').value.trim();
 
             let address = '';
             if (orderType === 'delivery') {
-                address = `${document.getElementById('client-address').value}, ${neighborhood}`;
+                if (streetAddress.length < 3) {
+                    alert('Por favor, informe o endereço completo de entrega (Rua e Número).');
+                    return;
+                }
+                address = `${streetAddress}, ${neighborhood}`;
             } else if (orderType === 'retirada') {
                 address = 'Retirada na Loja (Rua Jabaquara 530)';
             } else {
@@ -1535,7 +1595,7 @@
             const payment = document.getElementById('payment-method').value;
 
             let subtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-            let deliveryFee = orderType === 'delivery' ? 5.00 : 0.00;
+            let deliveryFee = orderType === 'delivery' ? getNeighborhoodDeliveryFee(neighborhood) : 0.00;
             let total = subtotal + deliveryFee;
             let orderCode = '#ENC-' + Math.floor(1000 + Math.random() * 9000);
 
@@ -1666,7 +1726,7 @@
                     const label = document.createElement('label');
                     label.className = 'flex items-center space-x-2.5 p-3 border border-brand-200 rounded-xl cursor-pointer hover:bg-brand-50 min-w-0';
                     label.innerHTML = `
-                        <input type="checkbox" name="cake-recheio" class="cake-recheio accent-gold w-4 h-4 shrink-0" value="${escapeHtml(r.name)}" ${idx === 0 ? 'checked' : ''}>
+                        <input type="checkbox" name="cake-recheio" onchange="enforceMaxRecheios(this)" class="cake-recheio accent-gold w-4 h-4 shrink-0" value="${escapeHtml(r.name)}" ${idx === 0 ? 'checked' : ''}>
                         <span class="break-words">${escapeHtml(r.name)}</span>
                     `;
                     recheiosContainer.appendChild(label);
@@ -1930,21 +1990,21 @@
                 div.className = 'bg-brand-50 p-4 rounded-2xl border border-brand-200 flex items-center justify-between gap-4';
                 div.innerHTML = `
                     <div class="flex items-center space-x-3 min-w-0">
-                        <img src="${prod.image}" class="w-16 h-16 rounded-xl object-cover border border-brand-200 shrink-0" onerror="this.src='https://placehold.co/600x400/f4efe6/684d30?text=Encantos'">
+                        <img src="${escapeHtml(prod.image)}" alt="${escapeHtml(prod.name)}" class="w-16 h-16 rounded-xl object-cover border border-brand-200 shrink-0" onerror="this.src='https://placehold.co/600x400/f4efe6/684d30?text=Encantos'">
                         <div class="min-w-0">
-                            <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-brand-200 text-brand-900">${prod.category}</span>
-                            <h4 class="font-bold text-sm text-brand-900 truncate mt-1">${prod.name}</h4>
-                            <p class="text-xs font-bold text-gold">R$ ${prod.price.toFixed(2).replace('.', ',')}</p>
+                            <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-brand-200 text-brand-900">${escapeHtml(prod.category)}</span>
+                            <h4 class="font-bold text-sm text-brand-900 truncate mt-1">${escapeHtml(prod.name)}</h4>
+                            <p class="text-xs font-bold text-gold">R$ ${(Number(prod.price) || 0).toFixed(2).replace('.', ',')}</p>
                         </div>
                     </div>
                     <div class="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 shrink-0">
-                        <button onclick="toggleAdminProductAvailability(${prod.id})" class="px-3 py-1.5 rounded-lg text-xs font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                        <button onclick="toggleAdminProductAvailability(${Number(prod.id)})" class="px-3 py-1.5 rounded-lg text-xs font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
                             ${isAvail ? 'Ativo' : 'Esgotado'}
                         </button>
-                        <button onclick="openAdminProductModal(${prod.id})" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-brand-200 text-brand-900 hover:bg-brand-300">
+                        <button onclick="openAdminProductModal(${Number(prod.id)})" aria-label="Editar produto" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-brand-200 text-brand-900 hover:bg-brand-300">
                             <i class="fa-solid fa-pen"></i>
                         </button>
-                        <button onclick="deleteAdminProduct(${prod.id})" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
+                        <button onclick="deleteAdminProduct(${Number(prod.id)})" aria-label="Excluir produto" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
                             <i class="fa-solid fa-trash"></i>
                         </button>
                     </div>
@@ -2179,6 +2239,15 @@
                 toast.classList.add('translate-x-[120%]');
             }, 3500);
         }
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                closeProductModal();
+                closeCheckoutModal();
+                closeAdminLoginModal();
+                closeAdminProductModal();
+                toggleCartDrawer(false);
+            }
+        });
     </script>
 </body>
 </html>

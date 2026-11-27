@@ -25,10 +25,20 @@ exports.listProducts = async (req, res) => {
 exports.createProduct = async (req, res) => {
   try {
     const { category_id, name, description, price, image_url, available } = req.body;
+    const numericPrice = Number(price);
 
-    if (!category_id || !name || price === undefined || isNaN(Number(price))) {
+    if (
+      !category_id ||
+      !name ||
+      !String(name).trim() ||
+      price === undefined ||
+      price === null ||
+      price === '' ||
+      !Number.isFinite(numericPrice) ||
+      numericPrice <= 0
+    ) {
       return res.status(400).json({
-        error: 'Campos obrigatórios: category_id, name e price válido.'
+        error: 'Campos obrigatórios: category_id, name e price numérico maior que zero.'
       });
     }
 
@@ -36,7 +46,7 @@ exports.createProduct = async (req, res) => {
       category_id: Number(category_id),
       name: String(name).trim(),
       description: description ? String(description).trim() : '',
-      price: Number(price),
+      price: numericPrice,
       image_url: image_url ? String(image_url).trim() : '',
       available: available !== undefined ? Boolean(available) : true
     });
@@ -52,6 +62,17 @@ exports.updateProduct = async (req, res) => {
   try {
     const { id } = req.params;
     const { category_id, name, description, price, image_url, available } = req.body;
+
+    if (price !== undefined) {
+      const numericPrice = Number(price);
+      if (price === null || price === '' || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+        return res.status(400).json({ error: 'O preço informado deve ser um número maior que zero.' });
+      }
+    }
+
+    if (name !== undefined && !String(name).trim()) {
+      return res.status(400).json({ error: 'O nome do produto não pode ser vazio.' });
+    }
 
     const updated = await db.updateProduct(id, {
       category_id,

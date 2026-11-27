@@ -4,7 +4,8 @@
   "description": "Cardápio Digital Omnichannel & Gestão — Encantos Gourmet",
   "main": "backend/src/server.js",
   "scripts": {
-    "start": "node backend/src/server.js"
+    "start": "node backend/src/server.js",
+    "test": "node --test tests/qa.test.js"
   },
   "engines": {
     "node": ">=18.0.0"

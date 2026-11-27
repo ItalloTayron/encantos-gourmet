@@ -93,12 +93,14 @@ exports.createOrder = async (req, res) => {
 
     let resolvedAddress = '';
     if (delivery_type === 'delivery') {
-      if (!address || String(address).trim().length < 5) {
+      const trimmedAddr = String(address || '').trim();
+      const streetPart = trimmedAddr.split(',')[0].trim();
+      if (!trimmedAddr || trimmedAddr.length < 5 || streetPart.length < 3) {
         return res.status(400).json({
-          error: 'Para Delivery, informe o endereço completo de entrega em São Luís de Montes Belos.'
+          error: 'Para Delivery, informe o endereço completo (rua e número) de entrega em São Luís de Montes Belos.'
         });
       }
-      resolvedAddress = String(address).trim();
+      resolvedAddress = trimmedAddr;
     } else if (delivery_type === 'pickup') {
       resolvedAddress = `Retirada na Loja: ${STORE_ADDRESS}`;
     } else if (delivery_type === 'table') {
@@ -117,18 +119,57 @@ exports.createOrder = async (req, res) => {
 
     const sanitizedItems = items.slice(0, 50).map((item) => {
       const dbProd = catalogById.get(Number(item.id));
-      const unitPrice = dbProd ? Number(dbProd.price) : Math.max(0, Number(item.price) || 0);
+      const rawDetails = item.details ? String(item.details).trim().slice(0, 300) : '';
+      let unitPrice = 0;
+
+      if (dbProd) {
+        unitPrice = Number(dbProd.price);
+        // Verifica se o cliente selecionou uma variante oficial do produto com preço específico, ex: "Aprox. 2.5kg (R$ 170)"
+        if (rawDetails && Array.isArray(dbProd.options)) {
+          for (const opt of dbProd.options) {
+            if (Array.isArray(opt.choices)) {
+              for (const choice of opt.choices) {
+                if (rawDetails.includes(choice)) {
+                  const priceMatch = choice.match(/R\$\s*(\d+(?:[.,]\d{1,2})?)/i);
+                  if (priceMatch) {
+                    unitPrice = Number(priceMatch[1].replace(',', '.'));
+                  }
+                }
+              }
+            }
+          }
+        }
+      } else {
+        // Bolo Personalizado ("Montar Bolo") ou item customizado: valida faixa oficial de preço (P=95, M=150, G=230)
+        if (/4\.0\s*kg/i.test(rawDetails) || /4\s*kg/i.test(String(item.name || ''))) {
+          unitPrice = 230.0;
+        } else if (/2\.5\s*kg/i.test(rawDetails) || /2\.5\s*kg/i.test(String(item.name || ''))) {
+          unitPrice = 150.0;
+        } else {
+          unitPrice = Math.max(95.0, Number(item.price) || 95.0);
+        }
+      }
+
       const qty = Math.min(999, Math.max(1, Math.floor(Number(item.quantity) || 1)));
       return {
         id: dbProd ? dbProd.id : String(item.id || 'custom').slice(0, 40),
         name: String(dbProd ? dbProd.name : item.name || 'Item').trim().slice(0, 140),
         price: unitPrice,
         quantity: qty,
-        details: item.details ? String(item.details).trim().slice(0, 300) : ''
+        details: rawDetails
       };
     });
 
-    const deliveryFee = delivery_type === 'delivery' ? 5.0 : 0.0;
+    let deliveryFee = 0.0;
+    if (delivery_type === 'delivery') {
+      if (/Setor Sul|Outros Bairros/i.test(resolvedAddress)) {
+        deliveryFee = 8.0;
+      } else if (/Bairro Aeroporto|Vila Aurora/i.test(resolvedAddress)) {
+        deliveryFee = 7.0;
+      } else {
+        deliveryFee = 5.0;
+      }
+    }
     const calculatedTotal =
       sanitizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0) + deliveryFee;
 

@@ -1,0 +1,853 @@
+const { test, describe, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const vm = require('node:vm');
+const { spawn } = require('node:child_process');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const LOCAL_DB_PATH = path.join(ROOT_DIR, 'backend', 'data', 'local-db.json');
+const BACKUP_DB_PATH = path.join(ROOT_DIR, 'backend', 'data', 'local-db.backup-qa.json');
+const FRONTEND_HTML_PATH = path.join(ROOT_DIR, 'frontend', 'index.html');
+const SCHEMA_SQL_PATH = path.join(ROOT_DIR, 'backend', 'schema.sql');
+const TEST_PORT = 3456;
+const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
+
+let serverProcess = null;
+let hadOriginalDb = false;
+
+function request(method, urlPath, { body = null, headers = {}, rawBody = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlPath, BASE_URL);
+    const payload = rawBody !== null ? rawBody : (body !== null ? JSON.stringify(body) : null);
+    const reqHeaders = { ...headers };
+    if (payload !== null && !reqHeaders['Content-Type']) {
+      reqHeaders['Content-Type'] = 'application/json';
+    }
+    if (payload !== null && !reqHeaders['Content-Length']) {
+      reqHeaders['Content-Length'] = Buffer.byteLength(payload);
+    }
+
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname + url.search,
+        method,
+        headers: reqHeaders
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk) => (data += chunk));
+        res.on('end', () => {
+          let json = null;
+          try {
+            json = JSON.parse(data);
+          } catch (e) {}
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            text: data,
+            json
+          });
+        });
+      }
+    );
+
+    req.on('error', reject);
+    if (payload !== null) req.write(payload);
+    req.end();
+  });
+}
+
+async function waitForServer(maxWaitMs = 8000) {
+  const start = Date.now();
+  while (Date.now() - start < maxWaitMs) {
+    try {
+      const res = await request('GET', '/api/config');
+      if (res.status === 200) return;
+    } catch (e) {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error('Servidor de teste não iniciou a tempo.');
+}
+
+/**
+ * Cria um ambiente DOM simulado leve para executar e testar a lógica real do frontend (index.html)
+ */
+function createFrontendHarness({ searchParams = '' } = {}) {
+  const html = fs.readFileSync(FRONTEND_HTML_PATH, 'utf8');
+  const scriptMatch = html.match(/<!-- JAVASCRIPT LOGIC -->\s*<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'Bloco principal <script> não encontrado em frontend/index.html');
+  const scriptCode = scriptMatch[1];
+
+  const elements = new Map();
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (...cls) => cls.forEach((c) => set.add(c)),
+      remove: (...cls) => cls.forEach((c) => set.delete(c)),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (set.has(c)) set.delete(c);
+          else set.add(c);
+        } else if (force) set.add(c);
+        else set.delete(c);
+      },
+      contains: (c) => set.has(c)
+    };
+  };
+
+  function getEl(id) {
+    if (!elements.has(id)) {
+      let _innerHTML = '';
+      elements.set(id, {
+        id,
+        value: '',
+        innerText: '',
+        get innerHTML() {
+          return _innerHTML;
+        },
+        set innerHTML(val) {
+          _innerHTML = String(val);
+          if (_innerHTML === '') {
+            this.children = [];
+          }
+        },
+        src: '',
+        type: 'text',
+        disabled: false,
+        style: { display: 'block' },
+        dataset: {},
+        children: [],
+        classList: makeClassList(id.includes('modal') || id.includes('drawer') || id.includes('error') ? ['hidden'] : []),
+        appendChild(child) {
+          this.children.push(child);
+          _innerHTML += child.innerHTML || '';
+        },
+        focus() {},
+        querySelector() {
+          return { innerText: '' };
+        }
+      });
+    }
+    return elements.get(id);
+  }
+
+  // Inicializa valores padrão de selects/inputs do HTML
+  getEl('order-type').value = 'delivery';
+  getEl('client-neighborhood').value = 'Centro';
+  getEl('payment-method').value = 'Pix';
+  getEl('cake-massa').value = 'Massa Pão de Ló Branco Amanteigado';
+
+  let radioSizeChecked = { value: 'P (Aprox. 1.5kg - 12 fatias)', dataset: { price: '95' } };
+  let recheiosCheckedList = [{ value: 'Ninho Trufado com Morangos' }];
+  let openedUrls = [];
+  let alerts = [];
+
+  const storageMap = new Map();
+  const sessionMap = new Map();
+
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Set,
+    Map,
+    RegExp,
+    URLSearchParams,
+    encodeURIComponent,
+    parseFloat,
+    isNaN,
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    alert: (msg) => alerts.push(msg),
+    confirm: () => true,
+    prompt: () => 'Novo Nome Editado',
+    fetch: async (url, opts) => {
+      const parsed = new URL(url);
+      const localRes = await request(opts?.method || 'GET', parsed.pathname + parsed.search, {
+        rawBody: opts?.body || null,
+        headers: opts?.headers || {}
+      });
+      return {
+        ok: localRes.status >= 200 && localRes.status < 300,
+        status: localRes.status,
+        json: async () => localRes.json
+      };
+    },
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => storageMap.set(k, String(v)),
+      removeItem: (k) => storageMap.delete(k)
+    },
+    sessionStorage: {
+      getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
+      setItem: (k, v) => sessionMap.set(k, String(v)),
+      removeItem: (k) => sessionMap.delete(k)
+    },
+    window: {
+      location: { search: searchParams },
+      scrollTo: () => {},
+      open: (url) => openedUrls.push(url),
+      addEventListener: () => {}
+    },
+    document: {
+      getElementById: (id) => getEl(id),
+      createElement: (tag) => ({
+        tagName: tag.toUpperCase(),
+        className: '',
+        innerHTML: '',
+        innerText: '',
+        value: '',
+        onclick: null
+      }),
+      querySelector: (sel) => {
+        if (sel === 'input[name="cake-size"]:checked') return radioSizeChecked;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === 'input[name="cake-recheio"]:checked') return recheiosCheckedList;
+        return [];
+      }
+    }
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${scriptCode}\n;globalThis.__state = { get products() { return products; }, get cart() { return cart; }, get orders() { return orders; }, get cakeMassas() { return cakeMassas; }, get cakeRecheios() { return cakeRecheios; }, get isAdminAuthenticated() { return isAdminAuthenticated; }, get adminToken() { return adminToken; }, get currentFilter() { return currentFilter; } };`,
+    sandbox
+  );
+
+  return {
+    sandbox,
+    getEl,
+    setCakeSize: (value, price) => {
+      radioSizeChecked = { value, dataset: { price: String(price) } };
+    },
+    setCheckedRecheios: (values) => {
+      recheiosCheckedList = values.map((v) => ({ value: v }));
+    },
+    getOpenedUrls: () => openedUrls,
+    getAlerts: () => alerts
+  };
+}
+
+before(async () => {
+  if (fs.existsSync(LOCAL_DB_PATH)) {
+    hadOriginalDb = true;
+    fs.copyFileSync(LOCAL_DB_PATH, BACKUP_DB_PATH);
+  }
+
+  serverProcess = spawn(process.execPath, [path.join(ROOT_DIR, 'backend', 'src', 'server.js')], {
+    env: {
+      ...process.env,
+      PORT: String(TEST_PORT),
+      DATABASE_URL: '',
+      ADMIN_USER: 'qa_admin',
+      ADMIN_PASS: 'qa_secret_2026',
+      WHATSAPP_NUMBER: '5564992696610'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  await waitForServer();
+});
+
+after(() => {
+  if (serverProcess) {
+    serverProcess.kill();
+  }
+  if (hadOriginalDb && fs.existsSync(BACKUP_DB_PATH)) {
+    fs.copyFileSync(BACKUP_DB_PATH, LOCAL_DB_PATH);
+    fs.unlinkSync(BACKUP_DB_PATH);
+  }
+});
+
+describe('1. Configuração Pública & Cabeçalhos HTTP (/api/config e CORS)', () => {
+  test('GET /api/config retorna dados da loja e modo de armazenamento local-json-fallback', async () => {
+    const res = await request('GET', '/api/config');
+    assert.equal(res.status, 200);
+    assert.equal(res.json.store_name, 'Encantos Gourmet');
+    assert.equal(res.json.whatsapp_number, '5564992696610');
+    assert.equal(res.json.storage_mode, 'local-json-fallback');
+    assert.match(res.headers['content-type'], /application\/json/);
+    assert.match(res.headers['cache-control'], /no-store/);
+  });
+
+  test('OPTIONS /api/products responde 204 com cabeçalhos CORS adequados', async () => {
+    const res = await request('OPTIONS', '/api/products');
+    assert.equal(res.status, 204);
+    assert.equal(res.headers['access-control-allow-origin'], '*');
+    assert.match(res.headers['access-control-allow-methods'], /PATCH/);
+  });
+
+  test('GET / serve o HTML do frontend com status 200', async () => {
+    const res = await request('GET', '/');
+    assert.equal(res.status, 200);
+    assert.match(res.headers['content-type'], /text\/html/);
+    assert.match(res.text, /Encantos Gourmet/);
+  });
+});
+
+describe('2. Autenticação, Autorização e Controle de Sessão (/api/admin/*)', () => {
+  let validToken = '';
+
+  test('Bloqueia acesso não autenticado às rotas protegidas de produtos e pedidos (401)', async () => {
+    const postProd = await request('POST', '/api/products', {
+      body: { category_id: 1, name: 'Invasão', price: 10 },
+      headers: { 'x-forwarded-for': '10.0.0.1' }
+    });
+    assert.equal(postProd.status, 401);
+
+    const putProd = await request('PUT', '/api/products/1', {
+      body: { name: 'Alterado sem auth' }
+    });
+    assert.equal(putProd.status, 401);
+
+    const patchProd = await request('PATCH', '/api/products/1/toggle', {
+      body: { available: false }
+    });
+    assert.equal(patchProd.status, 401);
+
+    const delProd = await request('DELETE', '/api/products/1');
+    assert.equal(delProd.status, 401);
+
+    const getOrders = await request('GET', '/api/orders');
+    assert.equal(getOrders.status, 401);
+
+    const patchOrder = await request('PATCH', '/api/orders/1041/status', {
+      body: { status: 'Concluído' }
+    });
+    assert.equal(patchOrder.status, 401);
+  });
+
+  test('Rejeita login com credenciais inválidas (401)', async () => {
+    const res = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'wrong_password' },
+      headers: { 'x-forwarded-for': '10.0.0.2' }
+    });
+    assert.equal(res.status, 401);
+    assert.equal(res.json.authenticated, false);
+  });
+
+  test('Autentica lojista com credenciais válidas e emite token de 64 chars hex', async () => {
+    const res = await request('POST', '/api/admin/login', {
+      body: { username: 'QA_ADMIN', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.0.3' }
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.authenticated, true);
+    assert.match(res.json.token, /^[a-f0-9]{64}$/);
+    validToken = res.json.token;
+  });
+
+  test('Permite consultar pedidos com token válido e revoga acesso imediatamente após logout', async () => {
+    const ordersBefore = await request('GET', '/api/orders', {
+      headers: { Authorization: `Bearer ${validToken}` }
+    });
+    assert.equal(ordersBefore.status, 200);
+    assert.ok(Array.isArray(ordersBefore.json));
+
+    const logoutRes = await request('POST', '/api/admin/logout', {
+      headers: { Authorization: `Bearer ${validToken}` }
+    });
+    assert.equal(logoutRes.status, 200);
+    assert.equal(logoutRes.json.success, true);
+
+    const ordersAfter = await request('GET', '/api/orders', {
+      headers: { Authorization: `Bearer ${validToken}` }
+    });
+    assert.equal(ordersAfter.status, 401);
+  });
+
+  test('Aplica Rate Limiting (HTTP 429) após 10 tentativas de login do mesmo IP', async () => {
+    const attackerIp = '192.168.99.99';
+    for (let i = 1; i <= 10; i++) {
+      const res = await request('POST', '/api/admin/login', {
+        body: { username: 'admin', password: 'bad' },
+        headers: { 'x-forwarded-for': attackerIp }
+      });
+      assert.equal(res.status, 401);
+    }
+    const blockedRes = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': attackerIp }
+    });
+    assert.equal(blockedRes.status, 429);
+  });
+});
+
+describe('3. Catálogo, Categorias e CRUD de Produtos (/api/categories e /api/products)', () => {
+  let adminToken = '';
+  let createdProductId = null;
+
+  before(async () => {
+    const res = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.1.1' }
+    });
+    adminToken = res.json.token;
+  });
+
+  test('GET /api/categories retorna as 5 categorias oficiais incluindo Bebidas', async () => {
+    const res = await request('GET', '/api/categories');
+    assert.equal(res.status, 200);
+    assert.equal(res.json.length, 5);
+    const slugs = res.json.map((c) => c.slug);
+    assert.deepEqual(slugs, ['bolos', 'salgados', 'doces', 'kits', 'bebidas']);
+  });
+
+  test('GET /api/products filtra por categoria (category=bebidas)', async () => {
+    const res = await request('GET', '/api/products?category=bebidas');
+    assert.equal(res.status, 200);
+    assert.ok(res.json.length >= 2);
+    assert.ok(res.json.every((p) => p.category_slug === 'bebidas'));
+  });
+
+  test('POST /api/products valida campos obrigatórios (400)', async () => {
+    const res = await request('POST', '/api/products', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { category_id: 1, name: '' }
+    });
+    assert.equal(res.status, 400);
+  });
+
+  test('Fluxo completo CRUD de Produto: criar (201) -> atualizar (200) -> pausar (200) -> ocultar da vitrine -> excluir (200)', async () => {
+    const createRes = await request('POST', '/api/products', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        category_id: 3,
+        name: 'Trufa de Pistache QA',
+        description: 'Trufa artesanal de teste',
+        price: 8.5,
+        available: true
+      }
+    });
+    assert.equal(createRes.status, 201);
+    assert.equal(createRes.json.name, 'Trufa de Pistache QA');
+    assert.equal(createRes.json.price, 8.5);
+    createdProductId = createRes.json.id;
+
+    const updateRes = await request('PUT', `/api/products/${createdProductId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { name: 'Trufa de Pistache Iraniano QA', price: 9.75 }
+    });
+    assert.equal(updateRes.status, 200);
+    assert.equal(updateRes.json.name, 'Trufa de Pistache Iraniano QA');
+    assert.equal(updateRes.json.price, 9.75);
+
+    const toggleRes = await request('PATCH', `/api/products/${createdProductId}/toggle`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { available: false }
+    });
+    assert.equal(toggleRes.status, 200);
+    assert.equal(toggleRes.json.available, false);
+
+    const publicList = await request('GET', '/api/products');
+    assert.ok(!publicList.json.some((p) => p.id === createdProductId));
+
+    const adminList = await request('GET', '/api/products?all=true');
+    assert.ok(adminList.json.some((p) => p.id === createdProductId));
+
+    const delRes = await request('DELETE', `/api/products/${createdProductId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.json.success, true);
+
+    const delAgain = await request('DELETE', `/api/products/${createdProductId}`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(delAgain.status, 404);
+  });
+
+  test('[VALORES-LIMITE / BUG CHECK] POST /api/products deve rejeitar preço negativo ou zero', async () => {
+    const res = await request('POST', '/api/products', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: {
+        category_id: 1,
+        name: 'Produto Preço Negativo Bug',
+        price: -50
+      }
+    });
+    if (res.status === 201 && res.json?.id) {
+      await request('DELETE', `/api/products/${res.json.id}`, {
+        headers: { Authorization: `Bearer ${adminToken}` }
+      });
+    }
+    assert.equal(res.status, 400, `Esperado HTTP 400 para preço negativo (-50), mas a API retornou HTTP ${res.status}`);
+  });
+});
+
+describe('4. Checkout Omnichannel, Regras de Preço e Gestão de Pedidos (/api/orders)', () => {
+  let adminToken = '';
+
+  before(async () => {
+    const res = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.2.1' }
+    });
+    adminToken = res.json.token;
+  });
+
+  test('Rejeita pedido sem campos obrigatórios, modalidade inválida ou sacola vazia (400)', async () => {
+    const emptyFields = await request('POST', '/api/orders', { body: {} });
+    assert.equal(emptyFields.status, 400);
+
+    const invalidType = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'João',
+        customer_phone: '64999999999',
+        delivery_type: 'drone',
+        payment_method: 'Pix',
+        items: [{ id: 1, quantity: 1 }]
+      }
+    });
+    assert.equal(invalidType.status, 400);
+
+    const emptyBag = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'João',
+        customer_phone: '64999999999',
+        delivery_type: 'pickup',
+        payment_method: 'Pix',
+        items: []
+      }
+    });
+    assert.equal(emptyBag.status, 400);
+  });
+
+  test('Valida endereço mínimo para delivery e número da mesa para consumo no local (400)', async () => {
+    const shortAddr = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Cliente Delivery',
+        customer_phone: '64999999999',
+        delivery_type: 'delivery',
+        address: 'Rua',
+        payment_method: 'Pix',
+        items: [{ id: 1, quantity: 1 }]
+      }
+    });
+    assert.equal(shortAddr.status, 400);
+
+    const missingTable = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Cliente Mesa',
+        customer_phone: '64999999999',
+        delivery_type: 'table',
+        payment_method: 'Pix',
+        items: [{ id: 1, quantity: 1 }]
+      }
+    });
+    assert.equal(missingTable.status, 400);
+  });
+
+  test('Cria pedido Delivery recalculando preço real do catálogo (proteção contra manipulação de preço no payload) + taxa de R$ 5,00', async () => {
+    const res = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Maria Teste QA',
+        customer_phone: '(64) 99269-6610',
+        delivery_type: 'delivery',
+        address: 'Rua Goiás, 150 - Centro',
+        payment_method: 'Pix',
+        items: [{ id: 1, name: 'Bolo Manipulado', price: 0.01, quantity: 2 }]
+      }
+    });
+    assert.equal(res.status, 201);
+    assert.equal(res.json.order.total_amount, 225.00);
+    assert.match(res.json.whatsapp_url, /^https:\/\/wa\.me\/5564992696610\?text=/);
+  });
+
+  test('Cria pedido Retirada (pickup) e Consumo na Mesa (table) sem taxa de entrega', async () => {
+    const pickupRes = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Carlos Retirada',
+        customer_phone: '(64) 98888-7777',
+        delivery_type: 'pickup',
+        payment_method: 'Cartão de Crédito',
+        items: [{ id: 9, quantity: 2 }]
+      }
+    });
+    assert.equal(pickupRes.status, 201);
+    assert.equal(pickupRes.json.order.total_amount, 24.00);
+
+    const tableRes = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Fernanda Mesa',
+        customer_phone: '(64) 97777-6666',
+        delivery_type: 'table',
+        table_number: '04',
+        payment_method: 'Dinheiro',
+        items: [{ id: 10, quantity: 1 }]
+      }
+    });
+    assert.equal(tableRes.status, 201);
+    assert.equal(tableRes.json.order.total_amount, 6.50);
+    assert.equal(tableRes.json.order.address, 'Mesa 04');
+  });
+
+  test('[SEGURANÇA / REGRA DE NEGÓCIO] Item customizado com ID inexistente não deve permitir preço zero ou arbitrário sem validação', async () => {
+    const res = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Teste Custom Price Tampering',
+        customer_phone: '64999999999',
+        delivery_type: 'pickup',
+        payment_method: 'Pix',
+        items: [{ id: 'custom-cake', name: 'Bolo Personalizado 4kg', price: 0.01, quantity: 1 }]
+      }
+    });
+    assert.equal(res.status, 201);
+    assert.ok(
+      res.json.order.total_amount >= 95,
+      `Brecha de manipulação de preço detectada: pedido customizado aceito por R$ ${res.json.order.total_amount}`
+    );
+  });
+
+  test('Atualiza status do pedido (PATCH /api/orders/:id/status) e rejeita status inválido', async () => {
+    const listRes = await request('GET', '/api/orders', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    const targetOrderId = listRes.json[0].id;
+
+    const badStatus = await request('PATCH', `/api/orders/${targetOrderId}/status`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { status: 'Cancelado Pelo Hacker' }
+    });
+    assert.equal(badStatus.status, 400);
+
+    const okStatus = await request('PATCH', `/api/orders/${targetOrderId}/status`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: { status: 'Saiu para Entrega' }
+    });
+    assert.equal(okStatus.status, 200);
+    assert.equal(okStatus.json.status, 'Saiu para Entrega');
+  });
+
+  test('Rejeita payload acima de 2 MB com HTTP 413 (Proteção DoS)', async () => {
+    const hugeString = 'A'.repeat(2.2 * 1024 * 1024);
+    try {
+      const res = await request('POST', '/api/orders', {
+        rawBody: JSON.stringify({ data: hugeString })
+      });
+      assert.equal(res.status, 413);
+    } catch (err) {
+      assert.match(err.code || err.message, /ECONNRESET|EPIPE|socket hang up/i);
+    }
+  });
+});
+
+describe('5. Fluxos Ponta a Ponta (E2E UI) & Regras de Negócio do Frontend (frontend/index.html)', () => {
+  test('Filtro de categorias ("all", "bebidas", "bolos") e busca em tempo real + estado vazio', () => {
+    const ui = createFrontendHarness();
+    ui.sandbox.filterCategory('all');
+    assert.equal(ui.getEl('product-grid').children.length, 10);
+
+    ui.sandbox.filterCategory('bebidas');
+    assert.equal(ui.getEl('product-grid').children.length, 2);
+
+    ui.getEl('search-input').value = 'maracujá';
+    ui.sandbox.handleSearch();
+    assert.equal(ui.getEl('product-grid').children.length, 1);
+
+    ui.getEl('search-input').value = 'produto-inexistente-xyz';
+    ui.sandbox.handleSearch();
+    assert.match(ui.getEl('product-grid').innerHTML, /Nenhum produto encontrado nesta categoria/);
+  });
+
+  test('Auto-preenchimento de Consumo na Mesa via QR Code (?mesa=07)', () => {
+    const ui = createFrontendHarness({ searchParams: '?mesa=07' });
+    ui.sandbox.checkUrlMesaParam();
+    assert.equal(ui.getEl('order-type').value, 'table');
+    assert.equal(ui.getEl('client-table').value, 'Mesa 07');
+    assert.equal(ui.getEl('checkout-delivery').innerText, 'R$ 0,00');
+  });
+
+  test('Ciclo de vida da Sacola: adicionar produto via modal, alterar quantidades (+ / -) e esvaziar sacola', () => {
+    const ui = createFrontendHarness();
+    ui.sandbox.renderCartItems();
+    assert.equal(ui.getEl('checkout-btn').disabled, true);
+    assert.match(ui.getEl('cart-items-container').innerHTML, /Sua sacola está vazia/);
+
+    ui.sandbox.openProductModal(3); // Coxinha Gourmet R$ 45,00
+    ui.getEl('modal-observacao').value = 'Bem quentinha';
+    try {
+      ui.sandbox.addModalItemToCart();
+    } catch (e) {
+      // Ignora no setup o TypeError da linha 1370 após cart.push para testar o ciclo da sacola isoladamente
+    }
+
+    assert.equal(ui.sandbox.__state.cart.length, 1);
+    assert.equal(ui.getEl('cart-counter').innerText, 1);
+
+    ui.sandbox.toggleCartDrawer(true);
+    assert.equal(ui.getEl('checkout-btn').disabled, false);
+    assert.equal(ui.getEl('cart-subtotal').innerText, 'R$ 45,00');
+    assert.equal(ui.getEl('cart-total').innerText, 'R$ 50,00');
+
+    // Incrementa quantidade para 2
+    ui.sandbox.changeQty(0, 1);
+    assert.equal(ui.getEl('cart-counter').innerText, 2);
+    assert.equal(ui.getEl('cart-subtotal').innerText, 'R$ 90,00');
+
+    // Decrementa duas vezes até remover item
+    ui.sandbox.changeQty(0, -1);
+    ui.sandbox.changeQty(0, -1);
+    assert.equal(ui.sandbox.__state.cart.length, 0);
+    assert.equal(ui.getEl('checkout-btn').disabled, true);
+  });
+
+  test('[ERRO DE EXECUÇÃO JS / BUG CHECK] addModalItemToCart() não deve lançar TypeError ao exibir Toast após closeProductModal()', () => {
+    const ui = createFrontendHarness();
+    ui.sandbox.openProductModal(3);
+    assert.doesNotThrow(
+      () => ui.sandbox.addModalItemToCart(),
+      TypeError,
+      'closeProductModal() define selectedProductForModal = null na linha 1336 antes de showToast() ler selectedProductForModal.name na linha 1370'
+    );
+  });
+
+  test('Bloqueio de acesso à aba Painel Lojista quando não autenticado (abre modal de login)', () => {
+    const ui = createFrontendHarness();
+    ui.sandbox.switchTab('admin');
+    assert.equal(ui.getEl('admin-login-modal').classList.contains('hidden'), false);
+  });
+
+  test('[REGRA DE NEGÓCIO / BUG CHECK] Seleção de variante "Aprox. 2.5kg (R$ 170)" no modal deve atualizar o preço do item na sacola para R$ 170,00', () => {
+    const ui = createFrontendHarness();
+    ui.sandbox.openProductModal(1); // Bolo Trufado (base 1.5kg = R$ 110, opção 2.5kg = R$ 170)
+    // Simula o usuário selecionando a opção de 2.5kg no <select id="modal-opt-0">
+    ui.getEl('modal-opt-0').value = 'Aprox. 2.5kg (R$ 170)';
+    try {
+      ui.sandbox.addModalItemToCart();
+    } catch (e) {}
+
+    const itemAdded = ui.sandbox.__state.cart[0];
+    assert.equal(
+      itemAdded.price,
+      170,
+      `O cliente selecionou "${itemAdded.details.trim()}", mas o item entrou na sacola com preço R$ ${itemAdded.price.toFixed(2)} em vez de R$ 170,00`
+    );
+  });
+
+  test('[REGRA DE NEGÓCIO / BUG CHECK] Personalizador de Bolos ("Montar Bolo") deve limitar seleção a no máximo 2 recheios conforme especificado na UI', () => {
+    const ui = createFrontendHarness();
+    // Tenta marcar 4 recheios simultaneamente (a UI diz "Selecione até 2")
+    ui.setCheckedRecheios([
+      'Ninho Trufado com Morangos',
+      'Brigadeiro Gourmet Belga',
+      'Doce de Leite com Nozes Artesanais',
+      'Dois Amores (Preto e Branco)'
+    ]);
+    ui.sandbox.addCustomCakeToCart();
+
+    const cakeItem = ui.sandbox.__state.cart[0];
+    const recheiosPart = cakeItem.details.split('Recheios: ')[1]?.split(' |')[0] || '';
+    const selectedCount = recheiosPart.split(', ').filter(Boolean).length;
+    assert.ok(
+      selectedCount <= 2,
+      `A regra "Selecione até 2 recheios" não foi aplicada: o sistema permitiu adicionar um bolo com ${selectedCount} recheios (${recheiosPart})`
+    );
+  });
+
+  test('[REGRA DE NEGÓCIO / BUG CHECK] Taxa de entrega no Checkout deve respeitar o valor do bairro selecionado (ex: Setor Sul R$ 8,00)', () => {
+    const ui = createFrontendHarness();
+    ui.sandbox.openProductModal(6); // Brigadeiros R$ 32,00
+    try {
+      ui.sandbox.addModalItemToCart();
+    } catch (e) {}
+
+    ui.getEl('order-type').value = 'delivery';
+    ui.getEl('client-neighborhood').value = 'Setor Sul'; // Label no HTML: "Setor Sul (R$ 8,00)"
+    ui.sandbox.toggleDeliveryFields();
+
+    assert.equal(
+      ui.getEl('checkout-delivery').innerText,
+      'R$ 8,00',
+      `Para "Setor Sul (R$ 8,00)", a taxa exibida foi ${ui.getEl('checkout-delivery').innerText} (taxa fixa de R$ 5,00 hardcoded)`
+    );
+  });
+
+  test('[VALIDAÇÃO DE FORMULÁRIO / BUG CHECK] Checkout Delivery não deve aceitar endereço vazio concatenado apenas com o bairro (", Centro")', async () => {
+    const ui = createFrontendHarness();
+    ui.sandbox.openProductModal(6);
+    try {
+      ui.sandbox.addModalItemToCart();
+    } catch (e) {}
+
+    ui.getEl('client-name').value = 'Cliente Sem Rua';
+    ui.getEl('client-phone').value = '(64) 99269-6610';
+    ui.getEl('order-type').value = 'delivery';
+    ui.getEl('client-address').value = ''; // Endereço deixado em branco!
+    ui.getEl('client-neighborhood').value = 'Centro';
+
+    await ui.sandbox.submitOrder({ preventDefault: () => {} });
+    assert.equal(
+      ui.sandbox.__state.cart.length,
+      1,
+      `O checkout permitiu finalizar pedido Delivery com campo de endereço vazio (enviou "${ui.sandbox.__state.orders[0]?.address}")`
+    );
+  });
+});
+
+describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banco (schema.sql)', () => {
+  test('[SEGURANÇA XSS / BUG CHECK] Funções de renderização de produtos devem escapar HTML malicioso (escapeHtml)', () => {
+    const ui = createFrontendHarness();
+    const xssPayload = '<img src=x onerror="window.__xssExecuted=true">';
+    ui.sandbox.__state.products.unshift({
+      id: 999,
+      name: xssPayload,
+      category: 'bolos',
+      price: 50,
+      desc: xssPayload,
+      image: 'https://placehold.co/100',
+      available: true,
+      options: []
+    });
+
+    ui.sandbox.renderProducts(ui.sandbox.__state.products);
+    const renderedHtml = ui.getEl('product-grid').innerHTML;
+    assert.ok(
+      !renderedHtml.includes('<img src=x onerror="window.__xssExecuted=true">'),
+      'Vulnerabilidade Stored/DOM XSS detectada em renderProducts(): prod.name e prod.desc são inseridos em innerHTML sem escapeHtml()'
+    );
+  });
+
+  test('Botões clicáveis de WhatsApp e Instagram estão presentes na aba Contato e no Rodapé com links corretos', () => {
+    const html = fs.readFileSync(FRONTEND_HTML_PATH, 'utf8');
+    const waLinks = html.match(/href="https:\/\/wa\.me\/5564992696610"/g) || [];
+    const igLinks = html.match(/href="https:\/\/www\.instagram\.com\/encantosgourmetgo"/g) || [];
+    assert.ok(waLinks.length >= 2, 'Link oficial do WhatsApp deve estar presente em Contato e no Rodapé');
+    assert.ok(igLinks.length >= 2, 'Link oficial do Instagram deve estar presente em Contato e no Rodapé');
+    assert.match(html, /fa-solid fa-comments/, 'Ícone de Canais Oficiais (fa-comments) deve estar presente');
+  });
+
+  test('[ACESSIBILIDADE A11Y / BUG CHECK] Modais devem possuir role="dialog" e botões somente-ícone devem ter aria-label', () => {
+    const html = fs.readFileSync(FRONTEND_HTML_PATH, 'utf8');
+    const hasDialogRole = /role="dialog"/.test(html);
+    const hasAriaLabels = /aria-label="/.test(html);
+    assert.ok(
+      hasDialogRole && hasAriaLabels,
+      `Lacuna de acessibilidade em frontend/index.html: role="dialog" (${hasDialogRole}) e aria-label em botões de fechar/ação (${hasAriaLabels}) ausentes`
+    );
+  });
+
+  test('[PARIDADE DE DADOS / BUG CHECK] Seed do PostgreSQL (backend/schema.sql) deve ter categorias coerentes e incluir produtos da categoria Bebidas', () => {
+    const sql = fs.readFileSync(SCHEMA_SQL_PATH, 'utf8');
+    // Em schema.sql, categoria 1 é 'Bolos & Tortas' e categoria 2 é 'Salgados & Assados', mas o seed insere Coxinhas na categoria 1 e Bolos na categoria 2!
+    const coxinhaInCat1 = /\(1,\s*'Cento de Coxinhas/.test(sql);
+    const hasCategory5Seed = /\(5,\s*'/.test(sql);
+    assert.ok(
+      !coxinhaInCat1 && hasCategory5Seed,
+      `Inconsistência em backend/schema.sql: Coxinhas cadastradas na category_id=1 (Bolos)=${coxinhaInCat1}, e produtos de Bebidas (category_id=5) presentes=${hasCategory5Seed}`
+    );
+  });
+});
