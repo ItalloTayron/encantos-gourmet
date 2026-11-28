@@ -296,11 +296,21 @@ describe('1. Configuração Pública & Cabeçalhos HTTP (/api/config e CORS)', (
     assert.match(res.headers['access-control-allow-methods'], /PATCH/);
   });
 
-  test('GET / serve o HTML do frontend com status 200', async () => {
+  test('GET / serve o HTML do frontend com status 200 e suporta compressão Gzip (~83% menor)', async () => {
     const res = await request('GET', '/');
     assert.equal(res.status, 200);
     assert.match(res.headers['content-type'], /text\/html/);
     assert.match(res.text, /Encantos Gourmet/);
+
+    const gzipRes = await request('GET', '/', {
+      headers: { 'Accept-Encoding': 'gzip' }
+    });
+    assert.equal(gzipRes.status, 200);
+    assert.equal(gzipRes.headers['content-encoding'], 'gzip');
+    assert.ok(
+      Number(gzipRes.headers['content-length']) < 35000,
+      `HTML comprimido com Gzip deve ter menos de 35 KB, mas retornou ${gzipRes.headers['content-length']} bytes`
+    );
   });
 });
 

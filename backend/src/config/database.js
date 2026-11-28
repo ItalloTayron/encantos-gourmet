@@ -162,6 +162,8 @@ const INITIAL_DATA = {
 
 let pool = null;
 let usePostgres = false;
+let localDbCache = null;
+let localDbMtimeMs = 0;
 
 function ensureLocalDb() {
   const dir = path.dirname(LOCAL_DB_PATH);
@@ -169,42 +171,63 @@ function ensureLocalDb() {
     fs.mkdirSync(dir, { recursive: true });
   }
   if (!fs.existsSync(LOCAL_DB_PATH)) {
-    fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(INITIAL_DATA, null, 2), 'utf8');
+    const raw = JSON.stringify(INITIAL_DATA, null, 2);
+    fs.writeFileSync(LOCAL_DB_PATH, raw, 'utf8');
+    localDbCache = JSON.parse(raw);
+    localDbMtimeMs = fs.statSync(LOCAL_DB_PATH).mtimeMs;
   }
 }
 
 function readLocalDb() {
   ensureLocalDb();
+  const stat = fs.statSync(LOCAL_DB_PATH);
+  if (localDbCache && stat.mtimeMs === localDbMtimeMs) {
+    return localDbCache;
+  }
   const raw = fs.readFileSync(LOCAL_DB_PATH, 'utf8');
-  return JSON.parse(raw);
+  localDbCache = JSON.parse(raw);
+  localDbMtimeMs = stat.mtimeMs;
+  return localDbCache;
 }
 
 function writeLocalDb(data) {
   ensureLocalDb();
-  fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(data, null, 2), 'utf8');
+  localDbCache = data;
+  fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(data), 'utf8');
+  try {
+    localDbMtimeMs = fs.statSync(LOCAL_DB_PATH).mtimeMs;
+  } catch (e) {}
 }
 
 async function initDatabase() {
   if (Pool && process.env.DATABASE_URL) {
-    try {
-      const candidatePool = new Pool({
-        connectionString: process.env.DATABASE_URL,
-        connectionTimeoutMillis: 2500
-      });
-      await candidatePool.query('SELECT 1');
-      pool = candidatePool;
-      usePostgres = true;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const candidatePool = new Pool({
+          connectionString: process.env.DATABASE_URL,
+          connectionTimeoutMillis: 10000,
+          idleTimeoutMillis: 30000,
+          max: 15
+        });
+        await candidatePool.query('SELECT 1');
+        pool = candidatePool;
+        usePostgres = true;
 
-      if (fs.existsSync(SCHEMA_SQL_PATH)) {
-        const schemaSql = fs.readFileSync(SCHEMA_SQL_PATH, 'utf8');
-        await pool.query(schemaSql);
+        if (fs.existsSync(SCHEMA_SQL_PATH)) {
+          const schemaSql = fs.readFileSync(SCHEMA_SQL_PATH, 'utf8');
+          await pool.query(schemaSql);
+        }
+        console.log('✅ Conectado ao PostgreSQL com sucesso (schema e índices verificados).');
+        return;
+      } catch (err) {
+        if (attempt === 2) {
+          console.warn(
+            `⚠️ PostgreSQL indisponível após ${attempt} tentativas (${err.message || 'sem conexão'}). Ativando Fallback Local persistente em data/local-db.json.`
+          );
+        } else {
+          await new Promise((r) => setTimeout(r, 1000));
+        }
       }
-      console.log('✅ Conectado ao PostgreSQL com sucesso (schema verificado).');
-      return;
-    } catch (err) {
-      console.warn(
-        `⚠️ PostgreSQL indisponível (${err.message || 'sem conexão'}). Ativando Fallback Local persistente em data/local-db.json.`
-      );
     }
   } else {
     console.log('ℹ️ Usando banco local persistente (data/local-db.json).');
@@ -432,7 +455,7 @@ async function getOrders() {
   }
 
   const db = readLocalDb();
-  return db.orders;
+  return db.orders.slice(0, 100);
 }
 
 async function updateOrderStatus(id, status) {

@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const db = require('./config/database');
 const cloudinary = require('./config/cloudinary');
 const productController = require('./controllers/productController');
@@ -14,6 +15,31 @@ const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 horas
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
 const activeAdminTokens = new Map(); // token -> expiresAt
 const loginAttempts = new Map(); // ip -> { count, resetAt }
+
+let cachedIndexHtml = null;
+let cachedIndexGzip = null;
+let cachedIndexMtimeMs = 0;
+
+function getFrontendAssets(indexPath) {
+  const stat = fs.statSync(indexPath);
+  if (!cachedIndexHtml || stat.mtimeMs !== cachedIndexMtimeMs) {
+    cachedIndexHtml = fs.readFileSync(indexPath);
+    cachedIndexGzip = zlib.gzipSync(cachedIndexHtml);
+    cachedIndexMtimeMs = stat.mtimeMs;
+  }
+  return { raw: cachedIndexHtml, gzip: cachedIndexGzip };
+}
+
+// Limpeza periódica de sessões e rate-limits expirados (evita vazamento de memória)
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, expiresAt] of activeAdminTokens.entries()) {
+    if (now > expiresAt) activeAdminTokens.delete(token);
+  }
+  for (const [ip, entry] of loginAttempts.entries()) {
+    if (now > entry.resetAt) loginAttempts.delete(ip);
+  }
+}, 15 * 60 * 1000).unref();
 
 function safeCompare(a, b) {
   const bufA = crypto.createHash('sha256').update(String(a)).digest();
@@ -243,11 +269,20 @@ async function handleRequest(req, rawRes) {
     return orderController.updateOrderStatus(req, res);
   }
 
-  // Servir Frontend estático (index.html)
+  // Servir Frontend estático (index.html) com cache em memória e compressão Gzip
   const indexPath = path.join(frontendDir, 'index.html');
   if (fs.existsSync(indexPath)) {
+    const assets = getFrontendAssets(indexPath);
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.end(fs.readFileSync(indexPath));
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (/\bgzip\b/i.test(acceptEncoding)) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', assets.gzip.length);
+      return res.end(assets.gzip);
+    }
+    res.setHeader('Content-Length', assets.raw.length);
+    return res.end(assets.raw);
   }
 
   res.status(404).json({ error: 'Rota não encontrada.' });

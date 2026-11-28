@@ -685,7 +685,7 @@
                         </div>
                     </div>
 
-                    <button type="submit" class="w-full gold-gradient hover:opacity-95 text-brand-950 font-bold py-3.5 rounded-xl shadow-lg transition flex items-center justify-center space-x-2">
+                    <button type="submit" id="checkout-submit-btn" class="w-full gold-gradient hover:opacity-95 text-brand-950 font-bold py-3.5 rounded-xl shadow-lg transition flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed">
                         <i class="fa-brands fa-whatsapp text-lg"></i>
                         <span>Confirmar e Enviar Pedido via WhatsApp</span>
                     </button>
@@ -811,7 +811,7 @@
                 </div>
                 <div class="pt-2 flex justify-end space-x-2">
                     <button type="button" onclick="closeAdminProductModal()" class="px-5 py-2.5 rounded-xl bg-brand-100 text-brand-800 text-xs font-bold">Cancelar</button>
-                    <button type="submit" class="gold-gradient text-brand-950 px-6 py-2.5 rounded-xl text-xs font-bold shadow">Salvar Produto</button>
+                    <button type="submit" id="admin-prod-save-btn" class="gold-gradient text-brand-950 px-6 py-2.5 rounded-xl text-xs font-bold shadow disabled:opacity-50 disabled:cursor-not-allowed">Salvar Produto</button>
                 </div>
             </form>
         </div>
@@ -983,7 +983,10 @@
         ];
 
         let knownOrderIds = new Set(orders.map(o => String(o.id)));
+        let lastOrdersSignature = '';
         let ordersPollingTimer = null;
+        let isSubmittingOrder = false;
+        let isUploadingProductImage = false;
 
         function playNewOrderSound() {
             try {
@@ -1567,6 +1570,7 @@
 
         async function submitOrder(event) {
             event.preventDefault();
+            if (isSubmittingOrder) return;
 
             const name = document.getElementById('client-name').value;
             const phone = document.getElementById('client-phone').value;
@@ -1612,6 +1616,10 @@
                 date: 'Agora mesmo'
             };
 
+            isSubmittingOrder = true;
+            const submitBtn = document.getElementById('checkout-submit-btn');
+            if (submitBtn) submitBtn.disabled = true;
+
             // Sincroniza também com o Backend Node.js/PostgreSQL se estiver ativo
             try {
                 const res = await fetch(`${API_BASE}/orders`, {
@@ -1635,7 +1643,10 @@
                         newOrder.rawId = data.order.id;
                     }
                 }
-            } catch (e) {}
+            } catch (e) {} finally {
+                isSubmittingOrder = false;
+                if (submitBtn) submitBtn.disabled = false;
+            }
 
             knownOrderIds.add(String(newOrder.id));
             orders.unshift(newOrder);
@@ -1918,14 +1929,24 @@
                             }
 
                             knownOrderIds = new Set(mapped.map(m => String(m.id)));
+                            const nextSignature = mapped.map(m => `${m.id}:${m.status}:${m.total}`).join('|');
+                            const hasChanged = nextSignature !== lastOrdersSignature;
+                            lastOrdersSignature = nextSignature;
                             orders = mapped;
-                            localStorage.setItem('encantos_orders', JSON.stringify(orders));
-                            updateAdminBadge();
+
+                            if (hasChanged || !silent) {
+                                localStorage.setItem('encantos_orders', JSON.stringify(orders));
+                                updateAdminBadge();
+                                renderAdminOrdersDOM();
+                            }
+                            return;
                         }
                     }
                 } catch (e) {}
             }
-            renderAdminOrdersDOM();
+            if (!silent) {
+                renderAdminOrdersDOM();
+            }
         }
 
         function renderAdminOrdersDOM() {
@@ -2064,6 +2085,9 @@
                     // Exibe preview imediato e inicia upload para o Cloudinary via API protegida
                     document.getElementById('admin-prod-image').value = compressedDataUrl;
                     updateAdminProductImagePreview(compressedDataUrl, `☁️ Enviando "${file.name}" para o Cloudinary...`);
+                    isUploadingProductImage = true;
+                    const saveBtn = document.getElementById('admin-prod-save-btn');
+                    if (saveBtn) saveBtn.disabled = true;
 
                     try {
                         const res = await fetch(`${API_BASE}/upload`, {
@@ -2090,6 +2114,9 @@
                         }
                     } catch (err) {
                         updateAdminProductImagePreview(compressedDataUrl, `Foto local selecionada (${file.name})`);
+                    } finally {
+                        isUploadingProductImage = false;
+                        if (saveBtn) saveBtn.disabled = false;
                     }
                 };
                 img.src = e.target.result;
