@@ -1450,11 +1450,13 @@
         }
 
         function enforceMaxRecheios(checkboxEl) {
-            const checked = document.querySelectorAll('input[name="cake-recheio"]:checked');
-            if (checked.length > 1 && checkboxEl) {
-                checkboxEl.checked = false;
-                showToast('Limite de Recheio', 'Selecione apenas 1 recheio para o seu bolo.');
-            }
+            if (!checkboxEl) return;
+            document.querySelectorAll('input[name="cake-recheio"]').forEach(el => {
+                if (el !== checkboxEl) {
+                    el.checked = false;
+                }
+            });
+            checkboxEl.checked = true;
         }
 
         function addCustomCakeToCart() {
@@ -1470,7 +1472,6 @@
             recheiosChecked.forEach(ch => recheiosArr.push(ch.value));
             if (recheiosArr.length > 1) {
                 recheiosArr = recheiosArr.slice(0, 1);
-                showToast('Limite de Recheio', 'Foi considerado apenas 1 recheio selecionado.');
             }
             const recheiosStr = recheiosArr.length > 0 ? recheiosArr.join(', ') : 'Ninho com Morango';
 
