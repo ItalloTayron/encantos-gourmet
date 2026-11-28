@@ -278,7 +278,7 @@
 
                     <!-- Step 3: Recheios -->
                     <div>
-                        <label class="block text-sm font-bold text-brand-900 mb-2">3. Escolha os Recheios (Selecione até 2)</label>
+                        <label class="block text-sm font-bold text-brand-900 mb-2">3. Escolha o Recheio (Selecione apenas 1)</label>
                         <div id="cake-recheios-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
                             <!-- Preenchido dinamicamente via JS -->
                         </div>
@@ -1451,9 +1451,9 @@
 
         function enforceMaxRecheios(checkboxEl) {
             const checked = document.querySelectorAll('input[name="cake-recheio"]:checked');
-            if (checked.length > 2 && checkboxEl) {
+            if (checked.length > 1 && checkboxEl) {
                 checkboxEl.checked = false;
-                showToast('Limite de Recheios', 'Selecione no máximo 2 recheios para o seu bolo.');
+                showToast('Limite de Recheio', 'Selecione apenas 1 recheio para o seu bolo.');
             }
         }
 
@@ -1468,9 +1468,9 @@
             const recheiosChecked = document.querySelectorAll('input[name="cake-recheio"]:checked');
             let recheiosArr = [];
             recheiosChecked.forEach(ch => recheiosArr.push(ch.value));
-            if (recheiosArr.length > 2) {
-                recheiosArr = recheiosArr.slice(0, 2);
-                showToast('Limite de Recheios', 'Foram considerados os 2 primeiros recheios selecionados.');
+            if (recheiosArr.length > 1) {
+                recheiosArr = recheiosArr.slice(0, 1);
+                showToast('Limite de Recheio', 'Foi considerado apenas 1 recheio selecionado.');
             }
             const recheiosStr = recheiosArr.length > 0 ? recheiosArr.join(', ') : 'Ninho com Morango';
 

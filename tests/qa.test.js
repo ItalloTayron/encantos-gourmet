@@ -754,9 +754,9 @@ describe('5. Fluxos Ponta a Ponta (E2E UI) & Regras de Negócio do Frontend (fro
     );
   });
 
-  test('[REGRA DE NEGÓCIO / BUG CHECK] Personalizador de Bolos ("Montar Bolo") deve limitar seleção a no máximo 2 recheios conforme especificado na UI', () => {
+  test('[REGRA DE NEGÓCIO / BUG CHECK] Personalizador de Bolos ("Montar Bolo") deve limitar seleção a apenas 1 recheio conforme especificado na UI', () => {
     const ui = createFrontendHarness();
-    // Tenta marcar 4 recheios simultaneamente (a UI diz "Selecione até 2")
+    // Tenta marcar múltiplos recheios simultaneamente (a UI diz "Selecione apenas 1")
     ui.setCheckedRecheios([
       'Ninho Trufado com Morangos',
       'Brigadeiro Gourmet Belga',
@@ -768,9 +768,10 @@ describe('5. Fluxos Ponta a Ponta (E2E UI) & Regras de Negócio do Frontend (fro
     const cakeItem = ui.sandbox.__state.cart[0];
     const recheiosPart = cakeItem.details.split('Recheios: ')[1]?.split(' |')[0] || '';
     const selectedCount = recheiosPart.split(', ').filter(Boolean).length;
-    assert.ok(
-      selectedCount <= 2,
-      `A regra "Selecione até 2 recheios" não foi aplicada: o sistema permitiu adicionar um bolo com ${selectedCount} recheios (${recheiosPart})`
+    assert.equal(
+      selectedCount,
+      1,
+      `A regra "Selecione apenas 1 recheio" não foi aplicada: o sistema permitiu adicionar um bolo com ${selectedCount} recheios (${recheiosPart})`
     );
   });
 
