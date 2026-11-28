@@ -159,6 +159,7 @@ const INITIAL_DATA = {
     }
   ],
   cake_options: {
+    updated_at: 0,
     sizes: [
       { id: 1, name: 'Pequeno (1.5kg)', slices: 'Aprox. 12 fatias', price: 95.00, available: true },
       { id: 2, name: 'Médio (2.5kg)', slices: 'Aprox. 25 fatias', price: 150.00, available: true },
@@ -499,18 +500,41 @@ async function updateOrderStatus(id, status) {
 }
 
 async function getCakeOptions() {
+  if (usePostgres) {
+    try {
+      const { rows } = await pool.query(`SELECT value FROM store_settings WHERE key = 'cake_options' LIMIT 1`);
+      if (rows.length > 0 && rows[0].value) {
+        return rows[0].value;
+      }
+    } catch (e) {}
+  }
   const db = readLocalDb();
   return db.cake_options || INITIAL_DATA.cake_options;
 }
 
-async function updateCakeOptions({ sizes, massas, recheios }) {
-  const db = readLocalDb();
-  const current = db.cake_options || INITIAL_DATA.cake_options;
-  db.cake_options = {
+async function updateCakeOptions({ sizes, massas, recheios, updated_at }) {
+  const current = await getCakeOptions();
+  const nextOptions = {
+    updated_at: Number(updated_at) || Date.now(),
     sizes: Array.isArray(sizes) ? sizes : current.sizes,
     massas: Array.isArray(massas) ? massas : current.massas,
     recheios: Array.isArray(recheios) ? recheios : current.recheios
   };
+
+  if (usePostgres) {
+    try {
+      await pool.query(
+        `INSERT INTO store_settings (key, value, updated_at)
+         VALUES ('cake_options', $1::jsonb, CURRENT_TIMESTAMP)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP`,
+        [JSON.stringify(nextOptions)]
+      );
+      return nextOptions;
+    } catch (e) {}
+  }
+
+  const db = readLocalDb();
+  db.cake_options = nextOptions;
   writeLocalDb(db);
   return db.cake_options;
 }

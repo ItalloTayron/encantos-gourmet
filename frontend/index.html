@@ -917,7 +917,7 @@
         const CATEGORY_ID_MAP = { bolos: 1, salgados: 2, doces: 3, kits: 4, bebidas: 5 };
         const ID_CATEGORY_MAP = { 1: 'bolos', 2: 'salgados', 3: 'doces', 4: 'kits', 5: 'bebidas' };
 
-        let products = [
+        const DEFAULT_PRODUCTS = [
             {
                 id: 1,
                 name: "Bolo Trufado de Chocolate Belga",
@@ -1031,6 +1031,13 @@
                 ]
             }
         ];
+
+        let products = JSON.parse(localStorage.getItem('encantos_products')) || [...DEFAULT_PRODUCTS];
+
+        function saveProductsLocalStorage() {
+            localStorage.setItem('encantos_products', JSON.stringify(products));
+            localStorage.setItem('encantos_products_updated_at', String(Date.now()));
+        }
 
         let cart = [];
         let currentFilter = 'all';
@@ -1233,7 +1240,7 @@
                 if (res.ok) {
                     const apiProds = await res.json();
                     if (Array.isArray(apiProds) && apiProds.length > 0) {
-                        products = apiProds.map(p => ({
+                        const mappedApiProds = apiProds.map(p => ({
                             id: p.id,
                             name: p.name,
                             category: p.category_slug || ID_CATEGORY_MAP[p.category_id] || 'bolos',
@@ -1243,6 +1250,25 @@
                             available: p.available !== false,
                             options: p.options || []
                         }));
+
+                        // Preserva produtos recém-adicionados localmente caso o servidor tenha reiniciado em modo fallback
+                        const localProdsRaw = localStorage.getItem('encantos_products');
+                        const hasLocalEdits = Boolean(localStorage.getItem('encantos_products_updated_at'));
+                        if (hasLocalEdits && localProdsRaw) {
+                            try {
+                                const localProds = JSON.parse(localProdsRaw);
+                                const apiIds = new Set(mappedApiProds.map(p => Number(p.id)));
+                                const apiNames = new Set(mappedApiProds.map(p => String(p.name).toLowerCase()));
+                                for (const lp of localProds) {
+                                    if (!apiIds.has(Number(lp.id)) && !apiNames.has(String(lp.name).toLowerCase()) && Number(lp.id) > 10) {
+                                        mappedApiProds.push(lp);
+                                    }
+                                }
+                            } catch (e) {}
+                        }
+
+                        products = mappedApiProds;
+                        localStorage.setItem('encantos_products', JSON.stringify(products));
                     }
                 }
             } catch (e) {}
@@ -1252,17 +1278,41 @@
                 if (cakeRes.ok) {
                     const cakeOpts = await cakeRes.json();
                     if (cakeOpts) {
-                        if (Array.isArray(cakeOpts.sizes) && cakeOpts.sizes.length > 0) {
-                            cakeSizes = cakeOpts.sizes;
-                            localStorage.setItem('encantos_cake_sizes', JSON.stringify(cakeSizes));
-                        }
-                        if (Array.isArray(cakeOpts.massas) && cakeOpts.massas.length > 0) {
-                            cakeMassas = cakeOpts.massas;
-                            localStorage.setItem('encantos_cake_massas', JSON.stringify(cakeMassas));
-                        }
-                        if (Array.isArray(cakeOpts.recheios) && cakeOpts.recheios.length > 0) {
-                            cakeRecheios = cakeOpts.recheios;
-                            localStorage.setItem('encantos_cake_recheios', JSON.stringify(cakeRecheios));
+                        const localUpdatedAt = Number(localStorage.getItem('encantos_cake_updated_at')) || 0;
+                        const serverUpdatedAt = Number(cakeOpts.updated_at) || 0;
+
+                        // Só sobrescreve o localStorage com os dados do servidor se o servidor tiver uma versão mais recente (ou se não houver edição local)
+                        if (serverUpdatedAt >= localUpdatedAt) {
+                            if (Array.isArray(cakeOpts.sizes) && cakeOpts.sizes.length > 0) {
+                                cakeSizes = cakeOpts.sizes;
+                                localStorage.setItem('encantos_cake_sizes', JSON.stringify(cakeSizes));
+                            }
+                            if (Array.isArray(cakeOpts.massas) && cakeOpts.massas.length > 0) {
+                                cakeMassas = cakeOpts.massas;
+                                localStorage.setItem('encantos_cake_massas', JSON.stringify(cakeMassas));
+                            }
+                            if (Array.isArray(cakeOpts.recheios) && cakeOpts.recheios.length > 0) {
+                                cakeRecheios = cakeOpts.recheios;
+                                localStorage.setItem('encantos_cake_recheios', JSON.stringify(cakeRecheios));
+                            }
+                            if (serverUpdatedAt > 0) {
+                                localStorage.setItem('encantos_cake_updated_at', String(serverUpdatedAt));
+                            }
+                        } else if (isAdminAuthenticated && adminToken) {
+                            // O navegador do lojista tem alterações mais recentes que o servidor: sincroniza para o servidor
+                            fetch(`${API_BASE}/cake-options`, {
+                                method: 'PUT',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Authorization': `Bearer ${adminToken}`
+                                },
+                                body: JSON.stringify({
+                                    updated_at: localUpdatedAt,
+                                    sizes: cakeSizes,
+                                    massas: cakeMassas,
+                                    recheios: cakeRecheios
+                                })
+                            }).catch(() => {});
                         }
                     }
                 }
@@ -1350,6 +1400,9 @@
                     sessionStorage.setItem('encantos_admin_auth', 'true');
                     sessionStorage.setItem('encantos_admin_token', adminToken);
                     connectOrdersStream();
+                    if (localStorage.getItem('encantos_cake_updated_at')) {
+                        saveCakeOptionsStorage();
+                    }
                     closeAdminLoginModal();
                     showToast('Acesso Liberado', 'Bem-vindo ao Painel do Lojista!');
                     switchTab('admin');
@@ -1957,6 +2010,8 @@
         }
 
         async function saveCakeOptionsStorage() {
+            const nowTs = Date.now();
+            localStorage.setItem('encantos_cake_updated_at', String(nowTs));
             localStorage.setItem('encantos_cake_sizes', JSON.stringify(cakeSizes));
             localStorage.setItem('encantos_cake_massas', JSON.stringify(cakeMassas));
             localStorage.setItem('encantos_cake_recheios', JSON.stringify(cakeRecheios));
@@ -1972,6 +2027,7 @@
                             'Authorization': `Bearer ${adminToken}`
                         },
                         body: JSON.stringify({
+                            updated_at: nowTs,
                             sizes: cakeSizes,
                             massas: cakeMassas,
                             recheios: cakeRecheios
@@ -2617,6 +2673,7 @@
             }
 
             closeAdminProductModal();
+            saveProductsLocalStorage();
             renderFeaturedProducts();
             applyFilters();
             renderAdminProducts();
@@ -2631,6 +2688,7 @@
             const prod = products.find(p => p.id === id);
             if (!prod) return;
             prod.available = prod.available === false ? true : false;
+            saveProductsLocalStorage();
             try {
                 await fetch(`${API_BASE}/products/${id}/toggle`, {
                     method: 'PATCH',
@@ -2659,6 +2717,7 @@
                 `Deseja realmente remover ${label} do cardápio?`,
                 async () => {
                     products = products.filter(p => p.id !== id);
+                    saveProductsLocalStorage();
                     try {
                         await fetch(`${API_BASE}/products/${id}`, {
                             method: 'DELETE',

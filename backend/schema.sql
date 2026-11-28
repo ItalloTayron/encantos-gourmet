@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS orders (
 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'Pedido Recebido';
 
+-- Tabela de Configurações Dinâmicas da Loja (Personalizador de Bolos: Tamanhos, Massas e Recheios)
+CREATE TABLE IF NOT EXISTS store_settings (
+    key VARCHAR(100) PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Índices de Performance para Consultas Frequentes (Escalabilidade)
 CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_products_category_avail ON products (category_id, available);

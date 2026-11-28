@@ -1143,4 +1143,32 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     assert.match(sseOutput, /event: orders_updated/);
     assert.match(sseOutput, /"type":"order_created"/);
   });
+
+  test('Persistência ao Atualizar a Página (F5 / syncWithBackend): item adicionado pelo lojista não desaparece após reload', async () => {
+    const ui = createFrontendHarness();
+
+    // Login como lojista
+    ui.getEl('admin-login-user').value = 'qa_admin';
+    ui.getEl('admin-login-pass').value = 'qa_secret_2026';
+    await ui.sandbox.submitAdminLogin({ preventDefault: () => {} });
+
+    // Adiciona um novo tamanho/peso personalizado
+    ui.getEl('new-size-name-input').value = 'Bolo Andar Duplo (6.0kg)';
+    ui.getEl('new-size-slices-input').value = 'Aprox. 70 fatias';
+    ui.getEl('new-size-price-input').value = '380.00';
+    ui.sandbox.addCakeSize({ preventDefault: () => {} });
+
+    // Aguarda o PUT /api/cake-options persistir e simula F5 (syncWithBackend)
+    await new Promise((r) => setTimeout(r, 50));
+    await ui.sandbox.syncWithBackend();
+
+    const persistedSize = ui.sandbox.__state.cakeSizes.find((s) => s.name === 'Bolo Andar Duplo (6.0kg)');
+    assert.ok(persistedSize, 'O tamanho adicionado deve permanecer após syncWithBackend() (F5)');
+    assert.equal(persistedSize.price, 380);
+
+    // Limpa o tamanho criado no teste
+    ui.sandbox.deleteCakeSize(persistedSize.id);
+    await ui.sandbox.confirmAdminDelete();
+    await new Promise((r) => setTimeout(r, 50));
+  });
 });
