@@ -841,6 +841,44 @@
         </div>
     </div>
 
+    <!-- ADMIN CAKE BUILDER EDIT MODAL (TAMANHOS, MASSAS E RECHEIOS) -->
+    <div id="admin-cake-edit-modal" role="dialog" aria-modal="true" aria-labelledby="admin-cake-edit-title" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+        <div class="absolute inset-0 bg-brand-950/70 backdrop-blur-sm" onclick="closeAdminCakeEditModal()"></div>
+        <div class="relative bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-brand-200 z-10 flex flex-col">
+            <div class="p-6 bg-brand-900 text-brand-100 flex items-center justify-between border-b border-brand-800">
+                <div class="flex items-center space-x-2.5">
+                    <i class="fa-solid fa-wand-magic-sparkles text-gold"></i>
+                    <h3 id="admin-cake-edit-title" class="font-serif text-lg font-bold text-gold">Editar Tamanho e Peso</h3>
+                </div>
+                <button onclick="closeAdminCakeEditModal()" aria-label="Fechar edição do personalizador" class="text-brand-300 hover:text-white p-2">
+                    <i class="fa-solid fa-xmark text-xl"></i>
+                </button>
+            </div>
+            <form onsubmit="saveAdminCakeEdit(event)" class="p-6 space-y-4">
+                <input type="hidden" id="admin-cake-edit-type">
+                <input type="hidden" id="admin-cake-edit-id">
+                <div>
+                    <label id="admin-cake-edit-name-label" for="admin-cake-edit-name" class="block text-xs font-bold uppercase text-brand-700 mb-1">Tamanho e Peso</label>
+                    <input type="text" id="admin-cake-edit-name" required placeholder="Ex: Pequeno (1.5kg)" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
+                </div>
+                <div id="admin-cake-edit-size-fields" class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="admin-cake-edit-slices" class="block text-xs font-bold uppercase text-brand-700 mb-1">Rendimento (Fatias)</label>
+                        <input type="text" id="admin-cake-edit-slices" placeholder="Ex: Aprox. 12 fatias" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
+                    </div>
+                    <div>
+                        <label for="admin-cake-edit-price" class="block text-xs font-bold uppercase text-brand-700 mb-1">Preço (R$)</label>
+                        <input type="number" step="0.01" min="1" id="admin-cake-edit-price" placeholder="95.00" class="w-full p-3 border border-brand-200 rounded-xl text-sm focus:outline-none focus:border-gold">
+                    </div>
+                </div>
+                <div class="pt-2 flex justify-end space-x-2">
+                    <button type="button" onclick="closeAdminCakeEditModal()" class="px-5 py-2.5 rounded-xl bg-brand-100 text-brand-800 text-xs font-bold hover:bg-brand-200 transition">Cancelar</button>
+                    <button type="submit" class="gold-gradient text-brand-950 px-6 py-2.5 rounded-xl text-xs font-bold shadow hover:opacity-95 transition">Salvar Alterações</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- JAVASCRIPT LOGIC -->
     <script>
         const API_BASE = 'https://encantos-gourmet-api.onrender.com/api';
@@ -2035,6 +2073,11 @@
             showToast('Disponibilidade Atualizada', `${item.name}: ${item.available ? 'Disponível' : 'Esgotado'}`);
         }
 
+        function closeAdminCakeEditModal() {
+            const modal = document.getElementById('admin-cake-edit-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
         function editCakeSize(id) {
             if (!isAdminAuthenticated) {
                 openAdminLoginModal();
@@ -2043,22 +2086,50 @@
             const item = cakeSizes.find(s => s.id === id);
             if (!item) return;
 
-            const newName = prompt('Editar Tamanho e Peso (ex: Pequeno (1.5kg)):', item.name);
-            if (newName === null) return;
-            const newSlices = prompt('Editar Rendimento em Fatias (ex: Aprox. 12 fatias):', item.slices);
-            if (newSlices === null) return;
-            const newPriceStr = prompt('Editar Preço em R$ (ex: 95.00):', String(item.price));
-            if (newPriceStr === null) return;
+            document.getElementById('admin-cake-edit-title').innerText = 'Editar Tamanho, Fatias e Preço';
+            document.getElementById('admin-cake-edit-name-label').innerText = 'Tamanho e Peso';
+            document.getElementById('admin-cake-edit-type').value = 'size';
+            document.getElementById('admin-cake-edit-id').value = String(item.id);
+            document.getElementById('admin-cake-edit-name').value = item.name;
+            document.getElementById('admin-cake-edit-slices').value = item.slices || '';
+            document.getElementById('admin-cake-edit-price').value = Number(item.price) || 95;
+            document.getElementById('admin-cake-edit-size-fields').classList.remove('hidden');
+            document.getElementById('admin-cake-edit-modal').classList.remove('hidden');
+        }
 
-            const parsedPrice = parseFloat(String(newPriceStr).replace(',', '.'));
-            if (newName.trim()) item.name = newName.trim();
-            if (newSlices.trim()) item.slices = newSlices.trim();
-            if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
-                item.price = parsedPrice;
+        function saveAdminCakeEdit(event) {
+            event.preventDefault();
+            if (!isAdminAuthenticated) {
+                openAdminLoginModal();
+                return;
             }
+            const type = document.getElementById('admin-cake-edit-type').value;
+            const id = Number(document.getElementById('admin-cake-edit-id').value);
+            const newName = document.getElementById('admin-cake-edit-name').value.trim();
+            if (!newName) return;
 
-            saveCakeOptionsStorage();
-            showToast('Tamanho Atualizado', `${item.name} — R$ ${item.price.toFixed(2).replace('.', ',')}`);
+            if (type === 'size') {
+                const item = cakeSizes.find(s => s.id === id);
+                if (!item) return;
+                const newSlices = document.getElementById('admin-cake-edit-slices').value.trim();
+                const parsedPrice = parseFloat(String(document.getElementById('admin-cake-edit-price').value).replace(',', '.'));
+                item.name = newName;
+                if (newSlices) item.slices = newSlices;
+                if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
+                    item.price = parsedPrice;
+                }
+                closeAdminCakeEditModal();
+                saveCakeOptionsStorage();
+                showToast('Tamanho Atualizado', `${item.name} — R$ ${item.price.toFixed(2).replace('.', ',')}`);
+            } else {
+                const list = type === 'massa' ? cakeMassas : cakeRecheios;
+                const item = list.find(i => i.id === id);
+                if (!item) return;
+                item.name = newName;
+                closeAdminCakeEditModal();
+                saveCakeOptionsStorage();
+                showToast('Opção Atualizada', `Nome alterado para "${item.name}".`);
+            }
         }
 
         function deleteCakeSize(id) {
@@ -2114,12 +2185,14 @@
             const list = type === 'massa' ? cakeMassas : cakeRecheios;
             const item = list.find(i => i.id === id);
             if (!item) return;
-            const newName = prompt(`Editar nome ${type === 'massa' ? 'da massa' : 'do recheio'}:`, item.name);
-            if (newName && newName.trim()) {
-                item.name = newName.trim();
-                saveCakeOptionsStorage();
-                showToast('Opção Atualizada', `Nome alterado para "${item.name}".`);
-            }
+
+            document.getElementById('admin-cake-edit-title').innerText = type === 'massa' ? 'Editar Massa' : 'Editar Recheio';
+            document.getElementById('admin-cake-edit-name-label').innerText = type === 'massa' ? 'Nome da Massa' : 'Nome do Recheio';
+            document.getElementById('admin-cake-edit-type').value = type;
+            document.getElementById('admin-cake-edit-id').value = String(item.id);
+            document.getElementById('admin-cake-edit-name').value = item.name;
+            document.getElementById('admin-cake-edit-size-fields').classList.add('hidden');
+            document.getElementById('admin-cake-edit-modal').classList.remove('hidden');
         }
 
         function deleteCakeOption(type, id) {
@@ -2566,6 +2639,7 @@
                 closeCheckoutModal();
                 closeAdminLoginModal();
                 closeAdminProductModal();
+                closeAdminCakeEditModal();
                 toggleCartDrawer(false);
             }
         });

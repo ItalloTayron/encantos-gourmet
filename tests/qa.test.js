@@ -1026,6 +1026,8 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
 
     const addedMassaId = ui.sandbox.__state.cakeMassas[ui.sandbox.__state.cakeMassas.length - 1].id;
     ui.sandbox.editCakeOption('massa', addedMassaId);
+    ui.getEl('admin-cake-edit-name').value = 'Massa Pistache Premium';
+    ui.sandbox.saveAdminCakeEdit({ preventDefault: () => {} });
     assert.equal(
       ui.sandbox.__state.cakeMassas.find((m) => m.id === addedMassaId).name,
       'Massa Pistache Premium'
