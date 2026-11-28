@@ -1,20 +1,46 @@
 const https = require('https');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 /**
- * Obtém as credenciais do Cloudinary a partir das variáveis de ambiente.
+ * Lê variável de ambiente ou, caso o usuário tenha cadastrado como "Secret File" no Render,
+ * lê automaticamente de /etc/secrets/<key> ou da raiz da aplicação.
+ */
+function readEnvOrSecretFile(key) {
+  if (process.env[key] && String(process.env[key]).trim()) {
+    return String(process.env[key]).trim();
+  }
+  const secretPaths = [
+    `/etc/secrets/${key}`,
+    path.join(process.cwd(), key),
+    path.join(__dirname, '..', '..', '..', key)
+  ];
+  for (const p of secretPaths) {
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+        const content = fs.readFileSync(p, 'utf8').trim();
+        if (content) return content;
+      }
+    } catch (e) {}
+  }
+  return '';
+}
+
+/**
+ * Obtém as credenciais do Cloudinary a partir das variáveis de ambiente (ou Secret Files do Render).
  * Suporta tanto variáveis separadas (CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET)
  * quanto a string única CLOUDINARY_URL (cloudinary://api_key:api_secret@cloud_name)
  * ou preset unsigned (CLOUDINARY_CLOUD_NAME + CLOUDINARY_UPLOAD_PRESET).
  */
 function getCloudinaryConfig() {
-  let cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
-  let apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
-  let apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
-  const uploadPreset = (process.env.CLOUDINARY_UPLOAD_PRESET || '').trim();
-  const folder = (process.env.CLOUDINARY_FOLDER || 'encantos-gourmet').trim();
+  let cloudName = readEnvOrSecretFile('CLOUDINARY_CLOUD_NAME');
+  let apiKey = readEnvOrSecretFile('CLOUDINARY_API_KEY');
+  let apiSecret = readEnvOrSecretFile('CLOUDINARY_API_SECRET');
+  const uploadPreset = readEnvOrSecretFile('CLOUDINARY_UPLOAD_PRESET');
+  const folder = readEnvOrSecretFile('CLOUDINARY_FOLDER') || 'encantos-gourmet';
 
-  const cloudinaryUrl = (process.env.CLOUDINARY_URL || '').trim();
+  const cloudinaryUrl = readEnvOrSecretFile('CLOUDINARY_URL');
   if (cloudinaryUrl && cloudinaryUrl.startsWith('cloudinary://')) {
     try {
       const parsed = new URL(cloudinaryUrl);
