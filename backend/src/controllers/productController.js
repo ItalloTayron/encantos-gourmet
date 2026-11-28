@@ -1,4 +1,47 @@
 const db = require('../config/database');
+const cloudinary = require('../config/cloudinary');
+
+async function resolveProductImageUrl(rawImageUrl) {
+  const trimmed = rawImageUrl ? String(rawImageUrl).trim() : '';
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/') && cloudinary.getCloudinaryConfig().isConfigured) {
+    const uploaded = await cloudinary.uploadToCloudinary(trimmed);
+    return uploaded.url;
+  }
+  return trimmed;
+}
+
+exports.uploadProductImage = async (req, res) => {
+  try {
+    const { image } = req.body;
+    if (!image || typeof image !== 'string' || !/^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(image.trim())) {
+      return res.status(400).json({
+        error: 'Envie uma imagem válida em formato Base64 (JPG, PNG ou WEBP).'
+      });
+    }
+
+    const cfg = cloudinary.getCloudinaryConfig();
+    if (!cfg.isConfigured) {
+      return res.status(200).json({
+        url: image.trim(),
+        provider: 'local-fallback',
+        message: 'Cloudinary ainda não configurado nas variáveis de ambiente; usando imagem otimizada.'
+      });
+    }
+
+    const uploaded = await cloudinary.uploadToCloudinary(image.trim());
+    return res.status(200).json({
+      url: uploaded.url,
+      public_id: uploaded.public_id,
+      provider: 'cloudinary'
+    });
+  } catch (error) {
+    console.error('Erro no upload para Cloudinary:', error);
+    return res.status(502).json({
+      error: `Falha ao enviar imagem para o Cloudinary: ${error.message || 'erro desconhecido'}`
+    });
+  }
+};
 
 exports.listCategories = async (req, res) => {
   try {
@@ -42,12 +85,14 @@ exports.createProduct = async (req, res) => {
       });
     }
 
+    const finalImageUrl = await resolveProductImageUrl(image_url);
+
     const created = await db.createProduct({
       category_id: Number(category_id),
       name: String(name).trim(),
       description: description ? String(description).trim() : '',
       price: numericPrice,
-      image_url: image_url ? String(image_url).trim() : '',
+      image_url: finalImageUrl,
       available: available !== undefined ? Boolean(available) : true
     });
 
@@ -74,12 +119,14 @@ exports.updateProduct = async (req, res) => {
       return res.status(400).json({ error: 'O nome do produto não pode ser vazio.' });
     }
 
+    const finalImageUrl = image_url !== undefined ? await resolveProductImageUrl(image_url) : undefined;
+
     const updated = await db.updateProduct(id, {
       category_id,
       name: name !== undefined ? String(name).trim() : undefined,
       description: description !== undefined ? String(description).trim() : undefined,
       price: price !== undefined ? Number(price) : undefined,
-      image_url: image_url !== undefined ? String(image_url).trim() : undefined,
+      image_url: finalImageUrl,
       available
     });
 

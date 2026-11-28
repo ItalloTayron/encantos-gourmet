@@ -2041,7 +2041,7 @@
             const reader = new FileReader();
             reader.onload = function(e) {
                 const img = new Image();
-                img.onload = function() {
+                img.onload = async function() {
                     const maxDim = 800;
                     let width = img.width;
                     let height = img.height;
@@ -2060,8 +2060,37 @@
                     const ctx = canvas.getContext('2d');
                     ctx.drawImage(img, 0, 0, width, height);
                     const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+                    // Exibe preview imediato e inicia upload para o Cloudinary via API protegida
                     document.getElementById('admin-prod-image').value = compressedDataUrl;
-                    updateAdminProductImagePreview(compressedDataUrl, file.name);
+                    updateAdminProductImagePreview(compressedDataUrl, `☁️ Enviando "${file.name}" para o Cloudinary...`);
+
+                    try {
+                        const res = await fetch(`${API_BASE}/upload`, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Authorization': `Bearer ${adminToken}`
+                            },
+                            body: JSON.stringify({ image: compressedDataUrl })
+                        });
+                        if (res.ok) {
+                            const data = await res.json();
+                            if (data && data.url) {
+                                document.getElementById('admin-prod-image').value = data.url;
+                                if (data.provider === 'cloudinary') {
+                                    updateAdminProductImagePreview(data.url, `☁️ Salvo no Cloudinary (${file.name})`);
+                                    showToast('Foto na Nuvem', 'Imagem enviada para o Cloudinary com sucesso!');
+                                } else {
+                                    updateAdminProductImagePreview(data.url, `Foto otimizada pronta (${file.name})`);
+                                }
+                            }
+                        } else {
+                            updateAdminProductImagePreview(compressedDataUrl, `Foto local selecionada (${file.name})`);
+                        }
+                    } catch (err) {
+                        updateAdminProductImagePreview(compressedDataUrl, `Foto local selecionada (${file.name})`);
+                    }
                 };
                 img.src = e.target.result;
             };

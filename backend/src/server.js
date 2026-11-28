@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const db = require('./config/database');
+const cloudinary = require('./config/cloudinary');
 const productController = require('./controllers/productController');
 const orderController = require('./controllers/orderController');
 
@@ -131,12 +132,14 @@ async function handleRequest(req, rawRes) {
 
   // Rotas /api públicas
   if (pathname === '/api/config' && req.method === 'GET') {
+    const cloudCfg = cloudinary.getCloudinaryConfig();
     return res.json({
       store_name: process.env.STORE_NAME || 'Encantos Gourmet',
       city: 'São Luís de Montes Belos - Goiás',
       pickup_address: process.env.STORE_ADDRESS || 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO',
       whatsapp_number: process.env.WHATSAPP_NUMBER || '5564992696610',
-      storage_mode: db.getStorageMode()
+      storage_mode: db.getStorageMode(),
+      image_storage: cloudCfg.isConfigured ? 'cloudinary' : 'local-fallback'
     });
   }
 
@@ -186,7 +189,14 @@ async function handleRequest(req, rawRes) {
     return productController.listProducts(req, res);
   }
 
-  // Rotas Protegidas (Somente o Lojista autenticado pode criar, editar, pausar ou excluir produtos)
+  // Rotas Protegidas (Somente o Lojista autenticado pode fazer upload, criar, editar, pausar ou excluir produtos)
+  if (pathname === '/api/upload' && req.method === 'POST') {
+    if (!isAuthorizedAdmin(req)) {
+      return res.status(401).json({ error: 'Acesso negado. Faça login como lojista para enviar fotos.' });
+    }
+    return productController.uploadProductImage(req, res);
+  }
+
   if (pathname === '/api/products' && req.method === 'POST') {
     if (!isAuthorizedAdmin(req)) {
       return res.status(401).json({ error: 'Acesso negado. Faça login como lojista para alterar itens.' });

@@ -850,4 +850,39 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
       `Inconsistência em backend/schema.sql: Coxinhas cadastradas na category_id=1 (Bolos)=${coxinhaInCat1}, e produtos de Bebidas (category_id=5) presentes=${hasCategory5Seed}`
     );
   });
+
+  test('Integração Cloudinary: assinatura SHA-1 oficial, bloqueio 401 sem login e validação 400/200 em POST /api/upload', async () => {
+    const cloudinary = require('../backend/src/config/cloudinary');
+    // Verifica geração determinística da assinatura SHA-1 do Cloudinary
+    const sig = cloudinary.generateSignature({ folder: 'encantos-gourmet', timestamp: 1700000000 }, 'my_secret');
+    assert.match(sig, /^[a-f0-9]{40}$/);
+
+    // 1. Sem autenticação deve bloquear com 401
+    const unauthRes = await request('POST', '/api/upload', {
+      body: { image: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' }
+    });
+    assert.equal(unauthRes.status, 401);
+
+    // 2. Com autenticação de lojista
+    const loginRes = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.9.1' }
+    });
+    const token = loginRes.json.token;
+
+    // 3. Rejeita imagem inválida (400)
+    const badImg = await request('POST', '/api/upload', {
+      headers: { Authorization: `Bearer ${token}` },
+      body: { image: 'texto-invalido-nao-base64' }
+    });
+    assert.equal(badImg.status, 400);
+
+    // 4. Aceita imagem base64 válida (200)
+    const validImg = await request('POST', '/api/upload', {
+      headers: { Authorization: `Bearer ${token}` },
+      body: { image: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' }
+    });
+    assert.equal(validImg.status, 200);
+    assert.ok(validImg.json.url);
+  });
 });
