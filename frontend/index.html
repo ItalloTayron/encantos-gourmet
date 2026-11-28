@@ -879,6 +879,38 @@
         </div>
     </div>
 
+    <!-- ADMIN DELETE CONFIRMATION MODAL (ESTILIZADO DO SITE) -->
+    <div id="admin-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="admin-confirm-title" class="fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+        <div class="absolute inset-0 bg-brand-950/75 backdrop-blur-sm" onclick="closeAdminConfirmModal()"></div>
+        <div class="relative bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-brand-200 z-10 flex flex-col">
+            <div class="p-6 bg-brand-900 text-brand-100 flex items-center justify-between border-b border-brand-800">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-9 h-9 rounded-full bg-brand-950 border border-gold flex items-center justify-center text-gold shrink-0">
+                        <i class="fa-solid fa-trash-can text-sm"></i>
+                    </div>
+                    <h3 id="admin-confirm-title" class="font-serif text-lg font-bold text-gold">Confirmar Exclusão</h3>
+                </div>
+                <button onclick="closeAdminConfirmModal()" aria-label="Fechar confirmação de exclusão" class="text-brand-300 hover:text-white p-2">
+                    <i class="fa-solid fa-xmark text-xl"></i>
+                </button>
+            </div>
+            <div class="p-6 space-y-5">
+                <p id="admin-confirm-msg" class="text-sm text-brand-700 leading-relaxed">
+                    Tem certeza que deseja remover este item?
+                </p>
+                <div class="flex items-center justify-end space-x-2 pt-2">
+                    <button type="button" onclick="closeAdminConfirmModal()" class="px-5 py-2.5 rounded-xl bg-brand-100 text-brand-800 text-xs font-bold hover:bg-brand-200 transition">
+                        Cancelar
+                    </button>
+                    <button type="button" onclick="confirmAdminDelete()" class="bg-red-600 hover:bg-red-700 text-white px-6 py-2.5 rounded-xl text-xs font-bold shadow-lg transition flex items-center space-x-2">
+                        <i class="fa-solid fa-trash-can"></i>
+                        <span>Sim, Remover</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- JAVASCRIPT LOGIC -->
     <script>
         const API_BASE = 'https://encantos-gourmet-api.onrender.com/api';
@@ -1057,6 +1089,31 @@
         let isSseConnected = false;
         let isSubmittingOrder = false;
         let isUploadingProductImage = false;
+        let pendingDeleteAction = null;
+
+        function openAdminConfirmModal(title, message, onConfirmFn) {
+            pendingDeleteAction = onConfirmFn;
+            const titleEl = document.getElementById('admin-confirm-title');
+            const msgEl = document.getElementById('admin-confirm-msg');
+            const modalEl = document.getElementById('admin-confirm-modal');
+            if (titleEl) titleEl.innerText = title;
+            if (msgEl) msgEl.innerText = message;
+            if (modalEl) modalEl.classList.remove('hidden');
+        }
+
+        function closeAdminConfirmModal() {
+            pendingDeleteAction = null;
+            const modalEl = document.getElementById('admin-confirm-modal');
+            if (modalEl) modalEl.classList.add('hidden');
+        }
+
+        async function confirmAdminDelete() {
+            const action = pendingDeleteAction;
+            closeAdminConfirmModal();
+            if (typeof action === 'function') {
+                await action();
+            }
+        }
 
         function playNewOrderSound() {
             try {
@@ -2137,10 +2194,17 @@
                 openAdminLoginModal();
                 return;
             }
-            if (!confirm('Deseja remover esta opção de tamanho e peso?')) return;
-            cakeSizes = cakeSizes.filter(s => s.id !== id);
-            saveCakeOptionsStorage();
-            showToast('Tamanho Removido', 'Opção de tamanho excluída com sucesso.');
+            const item = cakeSizes.find(s => s.id === id);
+            const label = item ? `"${item.name}"` : 'esta opção de tamanho e peso';
+            openAdminConfirmModal(
+                'Remover Tamanho e Peso',
+                `Deseja realmente remover ${label} do personalizador de bolos?`,
+                () => {
+                    cakeSizes = cakeSizes.filter(s => s.id !== id);
+                    saveCakeOptionsStorage();
+                    showToast('Tamanho Removido', 'Opção de tamanho excluída com sucesso.');
+                }
+            );
         }
 
         function addCakeOption(event, type) {
@@ -2200,14 +2264,22 @@
                 openAdminLoginModal();
                 return;
             }
-            if (!confirm(`Deseja remover esta opção de ${type === 'massa' ? 'massa' : 'recheio'}?`)) return;
-            if (type === 'massa') {
-                cakeMassas = cakeMassas.filter(i => i.id !== id);
-            } else {
-                cakeRecheios = cakeRecheios.filter(i => i.id !== id);
-            }
-            saveCakeOptionsStorage();
-            showToast('Opção Removida', 'Item excluído com sucesso.');
+            const list = type === 'massa' ? cakeMassas : cakeRecheios;
+            const item = list.find(i => i.id === id);
+            const label = item ? `"${item.name}"` : `esta opção de ${type === 'massa' ? 'massa' : 'recheio'}`;
+            openAdminConfirmModal(
+                type === 'massa' ? 'Remover Massa' : 'Remover Recheio',
+                `Deseja realmente remover ${label} das opções disponíveis?`,
+                () => {
+                    if (type === 'massa') {
+                        cakeMassas = cakeMassas.filter(i => i.id !== id);
+                    } else {
+                        cakeRecheios = cakeRecheios.filter(i => i.id !== id);
+                    }
+                    saveCakeOptionsStorage();
+                    showToast('Opção Removida', 'Item excluído com sucesso.');
+                }
+            );
         }
 
         async function loadAdminOrders(silent = false) {
@@ -2575,23 +2647,30 @@
             showToast('Disponibilidade Alterada', `${prod.name}: ${prod.available ? 'Ativo' : 'Esgotado'}`);
         }
 
-        async function deleteAdminProduct(id) {
+        function deleteAdminProduct(id) {
             if (!isAdminAuthenticated) {
                 openAdminLoginModal();
                 return;
             }
-            if (!confirm('Deseja remover este produto do cardápio?')) return;
-            products = products.filter(p => p.id !== id);
-            try {
-                await fetch(`${API_BASE}/products/${id}`, {
-                    method: 'DELETE',
-                    headers: { 'Authorization': `Bearer ${adminToken}` }
-                });
-            } catch (e) {}
-            renderFeaturedProducts();
-            applyFilters();
-            renderAdminProducts();
-            showToast('Produto Removido', 'O item foi excluído do cardápio.');
+            const prod = products.find(p => p.id === id);
+            const label = prod ? `"${prod.name}"` : 'este produto';
+            openAdminConfirmModal(
+                'Remover Produto do Cardápio',
+                `Deseja realmente remover ${label} do cardápio?`,
+                async () => {
+                    products = products.filter(p => p.id !== id);
+                    try {
+                        await fetch(`${API_BASE}/products/${id}`, {
+                            method: 'DELETE',
+                            headers: { 'Authorization': `Bearer ${adminToken}` }
+                        });
+                    } catch (e) {}
+                    renderFeaturedProducts();
+                    applyFilters();
+                    renderAdminProducts();
+                    showToast('Produto Removido', 'O item foi excluído do cardápio.');
+                }
+            );
         }
 
         async function updateOrderStatus(index, newStatus) {
@@ -2640,6 +2719,7 @@
                 closeAdminLoginModal();
                 closeAdminProductModal();
                 closeAdminCakeEditModal();
+                closeAdminConfirmModal();
                 toggleCartDrawer(false);
             }
         });

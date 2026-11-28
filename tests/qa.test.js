@@ -1037,6 +1037,7 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     assert.equal(ui.sandbox.__state.cakeMassas.find((m) => m.id === addedMassaId).available, false);
 
     ui.sandbox.deleteCakeOption('massa', addedMassaId);
+    await ui.sandbox.confirmAdminDelete();
     assert.equal(ui.sandbox.__state.cakeMassas.length, initialMassasCount);
 
     // 5b. Gestão de Tamanhos, Pesos e Preços do Personalizador ("1. Escolha o Tamanho e Peso")
@@ -1052,6 +1053,7 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     assert.equal(ui.sandbox.__state.cakeSizes.find((s) => s.id === addedSizeId).available, false);
 
     ui.sandbox.deleteCakeSize(addedSizeId);
+    await ui.sandbox.confirmAdminDelete();
     assert.equal(ui.sandbox.__state.cakeSizes.length, initialSizesCount);
 
     // Verifica persistência na API /api/cake-options
@@ -1071,7 +1073,8 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
 
     const createdInUi = ui.sandbox.__state.products.find((p) => p.name === 'Bolo de Rolo Pernambucano QA');
     assert.ok(createdInUi, 'Produto criado via UI deve estar na lista products');
-    await ui.sandbox.deleteAdminProduct(createdInUi.id);
+    ui.sandbox.deleteAdminProduct(createdInUi.id);
+    await ui.sandbox.confirmAdminDelete();
 
     // 7. Logout via UI encerra sessão e bloqueia ações administrativas subsequentes
     await ui.sandbox.logoutAdmin();
