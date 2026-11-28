@@ -1,6 +1,51 @@
 const db = require('../config/database');
 
 const STORE_ADDRESS = 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO';
+const sseClients = new Set();
+
+function broadcastOrderEvent(eventType, order) {
+  const payload = JSON.stringify({
+    type: eventType,
+    order_id: order ? order.id : null,
+    status: order ? order.status : null,
+    timestamp: Date.now()
+  });
+  const frame = `event: orders_updated\ndata: ${payload}\n\n`;
+  for (const clientRes of sseClients) {
+    try {
+      clientRes.write(frame);
+    } catch (e) {
+      sseClients.delete(clientRes);
+    }
+  }
+}
+
+exports.streamOrders = (req, res) => {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+
+  res.write(`event: connected\ndata: ${JSON.stringify({ connected: true, timestamp: Date.now() })}\n\n`);
+  sseClients.add(res);
+
+  // Heartbeat a cada 25s para manter a conexão ativa em proxies (Render / Cloudflare)
+  const heartbeatTimer = setInterval(() => {
+    try {
+      res.write(`: heartbeat ${Date.now()}\n\n`);
+    } catch (e) {
+      clearInterval(heartbeatTimer);
+      sseClients.delete(res);
+    }
+  }, 25000);
+  heartbeatTimer.unref();
+
+  req.on('close', () => {
+    clearInterval(heartbeatTimer);
+    sseClients.delete(res);
+  });
+};
 
 function formatCurrencyBRL(value) {
   return Number(value).toLocaleString('pt-BR', {
@@ -184,6 +229,7 @@ exports.createOrder = async (req, res) => {
     });
 
     const { whatsapp_url, formatted_message } = buildWhatsAppOrderUrl(savedOrder, whatsapp_number);
+    broadcastOrderEvent('order_created', savedOrder);
 
     res.status(201).json({
       order: savedOrder,
@@ -218,6 +264,7 @@ exports.updateOrderStatus = async (req, res) => {
     if (!updated) {
       return res.status(404).json({ error: 'Pedido não encontrado.' });
     }
+    broadcastOrderEvent('status_updated', updated);
     res.json(updated);
   } catch (error) {
     console.error('Erro ao atualizar status do pedido:', error);

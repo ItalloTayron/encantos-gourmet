@@ -1057,4 +1057,63 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     ui.sandbox.openAdminProductModal();
     assert.equal(ui.getEl('admin-login-modal').classList.contains('hidden'), false);
   });
+
+  test('Grupo 2 Escalabilidade: Token Stateless HMAC-SHA256 rejeita adulteração de assinatura/expiração e Stream SSE (/api/orders/stream) notifica novos pedidos em tempo real', async () => {
+    // 1. Sem token, SSE retorna 401
+    const unauthSse = await request('GET', '/api/orders/stream');
+    assert.equal(unauthSse.status, 401);
+
+    // 2. Login emite token stateless HMAC de 64 chars hex
+    const loginRes = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.15.1' }
+    });
+    assert.equal(loginRes.status, 200);
+    const token = loginRes.json.token;
+    assert.match(token, /^[a-f0-9]{64}$/);
+
+    // 3. Adulterar 1 caractere do timestamp ou assinatura invalida o token HMAC imediatamente (401)
+    const tamperedHeaderToken = (token[0] === 'a' ? 'b' : 'a') + token.slice(1);
+    const tamperedRes = await request('GET', '/api/orders', {
+      headers: { Authorization: `Bearer ${tamperedHeaderToken}` }
+    });
+    assert.equal(tamperedRes.status, 401);
+
+    // 4. Conecta no Stream SSE (/api/orders/stream?token=...) e verifica recebimento instantâneo de novo pedido
+    const ssePromise = new Promise((resolve, reject) => {
+      const url = new URL(`/api/orders/stream?token=${token}`, BASE_URL);
+      const req = http.get(url, (res) => {
+        assert.equal(res.statusCode, 200);
+        assert.match(res.headers['content-type'], /text\/event-stream/);
+        let buffer = '';
+        res.on('data', (chunk) => {
+          buffer += chunk.toString();
+          if (buffer.includes('event: connected') && !buffer.includes('event: orders_updated')) {
+            // Assim que recebe o evento connected, dispara um novo pedido
+            request('POST', '/api/orders', {
+              body: {
+                customer_name: 'Cliente Tempo Real SSE',
+                customer_phone: '(64) 99269-6610',
+                delivery_type: 'pickup',
+                payment_method: 'Pix',
+                items: [{ id: 5, quantity: 1 }]
+              }
+            }).catch(reject);
+          }
+          if (buffer.includes('event: orders_updated')) {
+            req.destroy();
+            resolve(buffer);
+          }
+        });
+      });
+      req.on('error', (err) => {
+        if (err.code !== 'ECONNRESET') reject(err);
+      });
+    });
+
+    const sseOutput = await ssePromise;
+    assert.match(sseOutput, /event: connected/);
+    assert.match(sseOutput, /event: orders_updated/);
+    assert.match(sseOutput, /"type":"order_created"/);
+  });
 });

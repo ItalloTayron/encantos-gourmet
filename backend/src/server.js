@@ -13,7 +13,7 @@ const frontendDir = path.join(__dirname, '..', '..', 'frontend');
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 horas
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
-const activeAdminTokens = new Map(); // token -> expiresAt
+const revokedAdminTokens = new Map(); // token -> expiresAt (para logout explícito)
 const loginAttempts = new Map(); // ip -> { count, resetAt }
 
 let cachedIndexHtml = null;
@@ -30,11 +30,11 @@ function getFrontendAssets(indexPath) {
   return { raw: cachedIndexHtml, gzip: cachedIndexGzip };
 }
 
-// Limpeza periódica de sessões e rate-limits expirados (evita vazamento de memória)
+// Limpeza periódica de tokens revogados e rate-limits expirados (evita vazamento de memória)
 setInterval(() => {
   const now = Date.now();
-  for (const [token, expiresAt] of activeAdminTokens.entries()) {
-    if (now > expiresAt) activeAdminTokens.delete(token);
+  for (const [token, expiresAt] of revokedAdminTokens.entries()) {
+    if (now > expiresAt) revokedAdminTokens.delete(token);
   }
   for (const [ip, entry] of loginAttempts.entries()) {
     if (now > entry.resetAt) loginAttempts.delete(ip);
@@ -71,16 +71,59 @@ function getAdminCredentials() {
   };
 }
 
-function isAuthorizedAdmin(req) {
+function getHmacSecret() {
+  const creds = getAdminCredentials();
+  return process.env.SESSION_SECRET || `encantos-hmac-v2:${creds.user}:${creds.pass}`;
+}
+
+/**
+ * Gera um token stateless de 64 caracteres hexadecimais:
+ * [12 chars hex: expiresAt (ms)][4 chars hex: nonce][48 chars hex: assinatura HMAC-SHA256]
+ * Sobrevive a restarts/deploys do Render e funciona em múltiplas instâncias sem banco de sessão.
+ */
+function issueAdminToken(ttlMs = SESSION_TTL_MS) {
+  const expiresAt = Date.now() + ttlMs;
+  const expiresHex = expiresAt.toString(16).padStart(12, '0');
+  const nonceHex = crypto.randomBytes(2).toString('hex');
+  const headerHex = expiresHex + nonceHex; // 16 chars
+  const sigHex = crypto
+    .createHmac('sha256', getHmacSecret())
+    .update(headerHex)
+    .digest('hex')
+    .slice(0, 48);
+  return headerHex + sigHex; // 64 chars hex
+}
+
+function extractAdminToken(req) {
   const authHeader = req.headers['authorization'] || '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token || !activeAdminTokens.has(token)) return false;
-  const expiresAt = activeAdminTokens.get(token);
-  if (Date.now() > expiresAt) {
-    activeAdminTokens.delete(token);
+  const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (bearerToken) return bearerToken;
+  if (req.query && req.query.token) return String(req.query.token).trim();
+  return '';
+}
+
+function verifyAdminToken(token) {
+  if (!token || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
+  if (revokedAdminTokens.has(token)) return false;
+
+  const headerHex = token.slice(0, 16);
+  const providedSig = token.slice(16, 64);
+  const expiresAt = parseInt(headerHex.slice(0, 12), 16);
+  if (!Number.isFinite(expiresAt) || Date.now() > expiresAt) {
     return false;
   }
-  return true;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getHmacSecret())
+    .update(headerHex)
+    .digest('hex')
+    .slice(0, 48);
+
+  return safeCompare(providedSig, expectedSig);
+}
+
+function isAuthorizedAdmin(req) {
+  return verifyAdminToken(extractAdminToken(req));
 }
 
 function createResAdapter(res) {
@@ -186,8 +229,7 @@ async function handleRequest(req, rawRes) {
 
     if (safeCompare(inputUser, creds.user) && safeCompare(inputPass, creds.pass)) {
       loginAttempts.delete(clientIp);
-      const token = crypto.randomBytes(32).toString('hex');
-      activeAdminTokens.set(token, Date.now() + SESSION_TTL_MS);
+      const token = issueAdminToken();
       return res.json({
         authenticated: true,
         token,
@@ -201,9 +243,11 @@ async function handleRequest(req, rawRes) {
   }
 
   if (pathname === '/api/admin/logout' && req.method === 'POST') {
-    const authHeader = req.headers['authorization'] || '';
-    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-    if (token) activeAdminTokens.delete(token);
+    const token = extractAdminToken(req);
+    if (token && /^[a-f0-9]{64}$/.test(token)) {
+      const expiresAt = parseInt(token.slice(0, 12), 16) || (Date.now() + SESSION_TTL_MS);
+      revokedAdminTokens.set(token, expiresAt);
+    }
     return res.json({ success: true });
   }
 
@@ -247,6 +291,13 @@ async function handleRequest(req, rawRes) {
     req.params.id = prodIdMatch[1];
     if (req.method === 'PUT') return productController.updateProduct(req, res);
     if (req.method === 'DELETE') return productController.deleteProduct(req, res);
+  }
+
+  if (pathname === '/api/orders/stream' && req.method === 'GET') {
+    if (!isAuthorizedAdmin(req)) {
+      return res.status(401).json({ error: 'Acesso negado. Faça login como lojista.' });
+    }
+    return orderController.streamOrders(req, res);
   }
 
   if (pathname === '/api/orders' && req.method === 'GET') {

@@ -985,6 +985,8 @@
         let knownOrderIds = new Set(orders.map(o => String(o.id)));
         let lastOrdersSignature = '';
         let ordersPollingTimer = null;
+        let ordersEventSource = null;
+        let isSseConnected = false;
         let isSubmittingOrder = false;
         let isUploadingProductImage = false;
 
@@ -1032,10 +1034,45 @@
             startOrdersAutoRefresh();
         };
 
+        function closeOrdersStream() {
+            if (ordersEventSource) {
+                try {
+                    ordersEventSource.close();
+                } catch (e) {}
+                ordersEventSource = null;
+            }
+            isSseConnected = false;
+        }
+
+        function connectOrdersStream() {
+            closeOrdersStream();
+            if (!isAdminAuthenticated || !adminToken || typeof window.EventSource !== 'function') {
+                return;
+            }
+            try {
+                const streamUrl = `${API_BASE}/orders/stream?token=${encodeURIComponent(adminToken)}`;
+                ordersEventSource = new window.EventSource(streamUrl);
+                ordersEventSource.addEventListener('connected', () => {
+                    isSseConnected = true;
+                });
+                ordersEventSource.addEventListener('orders_updated', () => {
+                    loadAdminOrders(true);
+                });
+                ordersEventSource.onerror = () => {
+                    isSseConnected = false;
+                };
+            } catch (e) {
+                isSseConnected = false;
+            }
+        }
+
         function startOrdersAutoRefresh() {
             if (ordersPollingTimer) clearInterval(ordersPollingTimer);
+            if (isAdminAuthenticated && adminToken) {
+                connectOrdersStream();
+            }
             ordersPollingTimer = setInterval(() => {
-                if (isAdminAuthenticated && adminToken) {
+                if (isAdminAuthenticated && adminToken && !isSseConnected) {
                     loadAdminOrders(true);
                 }
             }, 8000);
@@ -1166,6 +1203,7 @@
                     adminToken = data.token;
                     sessionStorage.setItem('encantos_admin_auth', 'true');
                     sessionStorage.setItem('encantos_admin_token', adminToken);
+                    connectOrdersStream();
                     closeAdminLoginModal();
                     showToast('Acesso Liberado', 'Bem-vindo ao Painel do Lojista!');
                     switchTab('admin');
@@ -1185,6 +1223,7 @@
         }
 
         async function logoutAdmin() {
+            closeOrdersStream();
             try {
                 await fetch(`${API_BASE}/admin/logout`, {
                     method: 'POST',
