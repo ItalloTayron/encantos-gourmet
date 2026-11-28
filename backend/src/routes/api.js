@@ -1,42 +1,146 @@
-const express = require('express');
-const router = express.Router();
+const db = require('../config/database');
+const cloudinary = require('../config/cloudinary');
 const productController = require('../controllers/productController');
 const orderController = require('../controllers/orderController');
-const db = require('../config/database');
+const { isAuthorizedAdmin, handleAdminLogin, handleAdminLogout } = require('../middlewares/adminAuth');
 
-// Status do sistema e configurações públicas da loja
-router.get('/config', (req, res) => {
-  res.json({
-    store_name: process.env.STORE_NAME || 'Encantos Gourmet',
-    city: 'São Luís de Montes Belos - Goiás',
-    pickup_address: process.env.STORE_ADDRESS || 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO',
-    whatsapp_number: process.env.WHATSAPP_NUMBER || '5564992696610',
-    storage_mode: db.getStorageMode()
-  });
-});
-
-// Autenticação simples do Painel Admin CMS
-router.post('/admin/auth', (req, res) => {
-  const { pin } = req.body;
-  const expectedPin = process.env.ADMIN_PIN || '1234';
-  if (String(pin) === String(expectedPin)) {
-    return res.json({ authenticated: true });
+/**
+ * Roteador central da API REST (/api/*).
+ * Retorna true se a rota foi processada ou false caso não pertença à API.
+ */
+async function dispatchApiRoute(req, res, pathname) {
+  // 1. Configuração Pública da Loja
+  if (pathname === '/api/config' && req.method === 'GET') {
+    const cloudCfg = cloudinary.getCloudinaryConfig();
+    res.json({
+      store_name: process.env.STORE_NAME || 'Encantos Gourmet',
+      city: 'São Luís de Montes Belos - Goiás',
+      pickup_address: process.env.STORE_ADDRESS || 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO',
+      whatsapp_number: process.env.WHATSAPP_NUMBER || '5564992696610',
+      storage_mode: db.getStorageMode(),
+      image_storage: cloudCfg.isConfigured ? 'cloudinary' : 'local-fallback'
+    });
+    return true;
   }
-  return res.status(401).json({ authenticated: false, error: 'PIN de acesso incorreto.' });
-});
 
-// Categorias
-router.get('/categories', productController.listCategories);
+  // 2. Autenticação e Sessão do Lojista
+  if ((pathname === '/api/admin/login' || pathname === '/api/admin/auth') && req.method === 'POST') {
+    handleAdminLogin(req, res);
+    return true;
+  }
 
-// Produtos (Cardápio Digital & CRUD Admin)
-router.get('/products', productController.listProducts);
-router.post('/products', productController.createProduct);
-router.put('/products/:id', productController.updateProduct);
-router.patch('/products/:id/toggle', productController.toggleAvailability);
-router.delete('/products/:id', productController.deleteProduct);
+  if (pathname === '/api/admin/logout' && req.method === 'POST') {
+    handleAdminLogout(req, res);
+    return true;
+  }
 
-// Pedidos (Checkout Omnichannel & Histórico Admin)
-router.get('/orders', orderController.listOrders);
-router.post('/orders', orderController.createOrder);
+  // 3. Catálogo Público e Opções do Personalizador de Bolos
+  if (pathname === '/api/categories' && req.method === 'GET') {
+    await productController.listCategories(req, res);
+    return true;
+  }
 
-module.exports = router;
+  if (pathname === '/api/cake-options' && req.method === 'GET') {
+    const opts = await db.getCakeOptions();
+    res.json(opts);
+    return true;
+  }
+
+  if (pathname === '/api/cake-options' && req.method === 'PUT') {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista para alterar opções de bolo.' });
+      return true;
+    }
+    const updated = await db.updateCakeOptions(req.body || {});
+    res.json(updated);
+    return true;
+  }
+
+  if (pathname === '/api/products' && req.method === 'GET') {
+    await productController.listProducts(req, res);
+    return true;
+  }
+
+  // 4. Upload de Imagem e CRUD Administrativo de Produtos (Rotas Protegidas)
+  if (pathname === '/api/upload' && req.method === 'POST') {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista para enviar fotos.' });
+      return true;
+    }
+    await productController.uploadProductImage(req, res);
+    return true;
+  }
+
+  if (pathname === '/api/products' && req.method === 'POST') {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista para alterar itens.' });
+      return true;
+    }
+    await productController.createProduct(req, res);
+    return true;
+  }
+
+  const toggleMatch = pathname.match(/^\/api\/products\/(\d+)\/toggle$/);
+  if (toggleMatch && req.method === 'PATCH') {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista para alterar itens.' });
+      return true;
+    }
+    req.params.id = toggleMatch[1];
+    await productController.toggleAvailability(req, res);
+    return true;
+  }
+
+  const prodIdMatch = pathname.match(/^\/api\/products\/(\d+)$/);
+  if (prodIdMatch && (req.method === 'PUT' || req.method === 'DELETE')) {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista para alterar itens.' });
+      return true;
+    }
+    req.params.id = prodIdMatch[1];
+    if (req.method === 'PUT') await productController.updateProduct(req, res);
+    if (req.method === 'DELETE') await productController.deleteProduct(req, res);
+    return true;
+  }
+
+  // 5. Pedidos (Checkout Omnichannel, Stream SSE em Tempo Real e Gestão Admin)
+  if (pathname === '/api/orders/stream' && req.method === 'GET') {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista.' });
+      return true;
+    }
+    orderController.streamOrders(req, res);
+    return true;
+  }
+
+  if (pathname === '/api/orders' && req.method === 'GET') {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista.' });
+      return true;
+    }
+    await orderController.listOrders(req, res);
+    return true;
+  }
+
+  if (pathname === '/api/orders' && req.method === 'POST') {
+    await orderController.createOrder(req, res);
+    return true;
+  }
+
+  const orderStatusMatch = pathname.match(/^\/api\/orders\/([^/]+)\/status$/);
+  if (orderStatusMatch && req.method === 'PATCH') {
+    if (!isAuthorizedAdmin(req)) {
+      res.status(401).json({ error: 'Acesso negado. Faça login como lojista.' });
+      return true;
+    }
+    req.params.id = decodeURIComponent(orderStatusMatch[1]).replace(/^#ENC-/i, '');
+    await orderController.updateOrderStatus(req, res);
+    return true;
+  }
+
+  return false;
+}
+
+module.exports = {
+  dispatchApiRoute
+};

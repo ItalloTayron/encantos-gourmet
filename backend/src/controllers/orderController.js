@@ -1,6 +1,7 @@
 const db = require('../config/database');
 
 const STORE_ADDRESS = 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO';
+const ALLOWED_ORDER_STATUSES = ['Pedido Recebido', 'Em Produção', 'Saiu para Entrega', 'Concluído'];
 const sseClients = new Set();
 
 function broadcastOrderEvent(eventType, order) {
@@ -30,7 +31,6 @@ exports.streamOrders = (req, res) => {
   res.write(`event: connected\ndata: ${JSON.stringify({ connected: true, timestamp: Date.now() })}\n\n`);
   sseClients.add(res);
 
-  // Heartbeat a cada 25s para manter a conexão ativa em proxies (Render / Cloudflare)
   const heartbeatTimer = setInterval(() => {
     try {
       res.write(`: heartbeat ${Date.now()}\n\n`);
@@ -80,21 +80,21 @@ function buildWhatsAppOrderUrl(order, whatsappNumber) {
   }
 
   const message = [
-    `✨ *NOVO PEDIDO — ENCANTOS GOURMET* ✨`,
+    '✨ *NOVO PEDIDO — ENCANTOS GOURMET* ✨',
     `🧾 *Pedido:* #${String(order.id).padStart(4, '0')}`,
-    `----------------------------------`,
+    '----------------------------------',
     `👤 *Cliente:* ${order.customer_name}`,
     `📞 *Contato:* ${order.customer_phone}`,
     `🏷️ *Modalidade:* ${deliveryLabels[order.delivery_type] || order.delivery_type}`,
     locationLine,
-    `----------------------------------`,
-    `🧁 *ITENS DO PEDIDO:*`,
+    '----------------------------------',
+    '🧁 *ITENS DO PEDIDO:*',
     itemsLines,
-    `----------------------------------`,
+    '----------------------------------',
     `💳 *Pagamento:* ${order.payment_method}`,
     `💰 *TOTAL DO PEDIDO:* *${formatCurrencyBRL(order.total_amount)}*`,
-    `----------------------------------`,
-    `📍 _São Luís de Montes Belos - GO_`
+    '----------------------------------',
+    '📍 _São Luís de Montes Belos - GO_'
   ]
     .filter(Boolean)
     .join('\n');
@@ -103,6 +103,77 @@ function buildWhatsAppOrderUrl(order, whatsappNumber) {
     whatsapp_url: `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`,
     formatted_message: message
   };
+}
+
+function resolveDeliveryLocation({ delivery_type, address, table_number }) {
+  if (delivery_type === 'delivery') {
+    const trimmedAddr = String(address || '').trim();
+    const streetPart = trimmedAddr.split(',')[0].trim();
+    if (!trimmedAddr || trimmedAddr.length < 5 || streetPart.length < 3) {
+      return {
+        error: 'Para Delivery, informe o endereço completo (rua e número) de entrega em São Luís de Montes Belos.'
+      };
+    }
+    return { resolvedAddress: trimmedAddr };
+  }
+
+  if (delivery_type === 'pickup') {
+    return { resolvedAddress: `Retirada na Loja: ${STORE_ADDRESS}` };
+  }
+
+  if (delivery_type === 'table') {
+    const tableIdentifier = table_number || address;
+    if (!tableIdentifier || String(tableIdentifier).trim().length === 0) {
+      return {
+        error: 'Para Consumo no Local, informe obrigatoriamente o Número da Mesa (ex: Mesa 02).'
+      };
+    }
+    const rawTable = String(tableIdentifier).trim();
+    return {
+      resolvedAddress: /^mesa/i.test(rawTable) ? rawTable : `Mesa ${rawTable}`
+    };
+  }
+
+  return { error: 'Modalidade inválida. Use "delivery", "pickup" ou "table".' };
+}
+
+function resolveOrderItemPrice({ item, dbProd, rawDetails, configuredSizes, minCustomCakePrice }) {
+  if (dbProd) {
+    let unitPrice = Number(dbProd.price);
+    if (rawDetails && Array.isArray(dbProd.options)) {
+      for (const opt of dbProd.options) {
+        if (!Array.isArray(opt.choices)) continue;
+        for (const choice of opt.choices) {
+          if (rawDetails.includes(choice)) {
+            const priceMatch = choice.match(/R\$\s*(\d+(?:[.,]\d{1,2})?)/i);
+            if (priceMatch) {
+              unitPrice = Number(priceMatch[1].replace(',', '.'));
+            }
+          }
+        }
+      }
+    }
+    return unitPrice;
+  }
+
+  const matchedSize = configuredSizes.find((s) => s.name && rawDetails.includes(s.name));
+  if (matchedSize && Number(matchedSize.price) > 0) {
+    return Number(matchedSize.price);
+  }
+  if (/4\.0\s*kg/i.test(rawDetails) || /4\s*kg/i.test(String(item.name || ''))) {
+    return 230.0;
+  }
+  if (/2\.5\s*kg/i.test(rawDetails) || /2\.5\s*kg/i.test(String(item.name || ''))) {
+    return 150.0;
+  }
+  return Math.max(minCustomCakePrice, Number(item.price) || minCustomCakePrice);
+}
+
+function calculateDeliveryFee(deliveryType, resolvedAddress) {
+  if (deliveryType !== 'delivery') return 0.0;
+  if (/Setor Sul|Outros Bairros/i.test(resolvedAddress)) return 8.0;
+  if (/Bairro Aeroporto|Vila Aurora/i.test(resolvedAddress)) return 7.0;
+  return 5.0;
 }
 
 exports.createOrder = async (req, res) => {
@@ -124,40 +195,17 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    if (!['delivery', 'pickup', 'table'].includes(delivery_type)) {
-      return res.status(400).json({
-        error: 'Modalidade inválida. Use "delivery", "pickup" ou "table".'
-      });
-    }
-
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
         error: 'A sacola de compras está vazia.'
       });
     }
 
-    let resolvedAddress = '';
-    if (delivery_type === 'delivery') {
-      const trimmedAddr = String(address || '').trim();
-      const streetPart = trimmedAddr.split(',')[0].trim();
-      if (!trimmedAddr || trimmedAddr.length < 5 || streetPart.length < 3) {
-        return res.status(400).json({
-          error: 'Para Delivery, informe o endereço completo (rua e número) de entrega em São Luís de Montes Belos.'
-        });
-      }
-      resolvedAddress = trimmedAddr;
-    } else if (delivery_type === 'pickup') {
-      resolvedAddress = `Retirada na Loja: ${STORE_ADDRESS}`;
-    } else if (delivery_type === 'table') {
-      const tableIdentifier = table_number || address;
-      if (!tableIdentifier || String(tableIdentifier).trim().length === 0) {
-        return res.status(400).json({
-          error: 'Para Consumo no Local, informe obrigatoriamente o Número da Mesa (ex: Mesa 02).'
-        });
-      }
-      const rawTable = String(tableIdentifier).trim();
-      resolvedAddress = /^mesa/i.test(rawTable) ? rawTable : `Mesa ${rawTable}`;
+    const locationResult = resolveDeliveryLocation({ delivery_type, address, table_number });
+    if (locationResult.error) {
+      return res.status(400).json({ error: locationResult.error });
     }
+    const { resolvedAddress } = locationResult;
 
     const catalog = await db.getProducts({ includeUnavailable: true });
     const catalogById = new Map(catalog.map((p) => [Number(p.id), p]));
@@ -171,40 +219,15 @@ exports.createOrder = async (req, res) => {
     const sanitizedItems = items.slice(0, 50).map((item) => {
       const dbProd = catalogById.get(Number(item.id));
       const rawDetails = item.details ? String(item.details).trim().slice(0, 300) : '';
-      let unitPrice = 0;
-
-      if (dbProd) {
-        unitPrice = Number(dbProd.price);
-        // Verifica se o cliente selecionou uma variante oficial do produto com preço específico, ex: "Aprox. 2.5kg (R$ 170)"
-        if (rawDetails && Array.isArray(dbProd.options)) {
-          for (const opt of dbProd.options) {
-            if (Array.isArray(opt.choices)) {
-              for (const choice of opt.choices) {
-                if (rawDetails.includes(choice)) {
-                  const priceMatch = choice.match(/R\$\s*(\d+(?:[.,]\d{1,2})?)/i);
-                  if (priceMatch) {
-                    unitPrice = Number(priceMatch[1].replace(',', '.'));
-                  }
-                }
-              }
-            }
-          }
-        }
-      } else {
-        // Bolo Personalizado ("Montar Bolo"): verifica tamanho configurado pelo lojista
-        const matchedSize = configuredSizes.find((s) => s.name && rawDetails.includes(s.name));
-        if (matchedSize && Number(matchedSize.price) > 0) {
-          unitPrice = Number(matchedSize.price);
-        } else if (/4\.0\s*kg/i.test(rawDetails) || /4\s*kg/i.test(String(item.name || ''))) {
-          unitPrice = 230.0;
-        } else if (/2\.5\s*kg/i.test(rawDetails) || /2\.5\s*kg/i.test(String(item.name || ''))) {
-          unitPrice = 150.0;
-        } else {
-          unitPrice = Math.max(minCustomCakePrice, Number(item.price) || minCustomCakePrice);
-        }
-      }
-
+      const unitPrice = resolveOrderItemPrice({
+        item,
+        dbProd,
+        rawDetails,
+        configuredSizes,
+        minCustomCakePrice
+      });
       const qty = Math.min(999, Math.max(1, Math.floor(Number(item.quantity) || 1)));
+
       return {
         id: dbProd ? dbProd.id : String(item.id || 'custom').slice(0, 40),
         name: String(dbProd ? dbProd.name : item.name || 'Item').trim().slice(0, 140),
@@ -214,16 +237,7 @@ exports.createOrder = async (req, res) => {
       };
     });
 
-    let deliveryFee = 0.0;
-    if (delivery_type === 'delivery') {
-      if (/Setor Sul|Outros Bairros/i.test(resolvedAddress)) {
-        deliveryFee = 8.0;
-      } else if (/Bairro Aeroporto|Vila Aurora/i.test(resolvedAddress)) {
-        deliveryFee = 7.0;
-      } else {
-        deliveryFee = 5.0;
-      }
-    }
+    const deliveryFee = calculateDeliveryFee(delivery_type, resolvedAddress);
     const calculatedTotal =
       sanitizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0) + deliveryFee;
 
@@ -265,8 +279,7 @@ exports.updateOrderStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
-    const allowed = ['Pedido Recebido', 'Em Produção', 'Saiu para Entrega', 'Concluído'];
-    if (!status || !allowed.includes(status)) {
+    if (!status || !ALLOWED_ORDER_STATUSES.includes(status)) {
       return res.status(400).json({ error: 'Status inválido.' });
     }
     const updated = await db.updateOrderStatus(id, status);

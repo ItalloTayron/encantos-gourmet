@@ -2088,63 +2088,39 @@
                 }
             }
 
-            massasListEl.innerHTML = '';
-            if (cakeMassas.length === 0) {
-                massasListEl.innerHTML = `<p class="text-xs text-brand-500 text-center py-4">Nenhuma massa cadastrada.</p>`;
-            } else {
-                cakeMassas.forEach(item => {
-                    const isAvail = item.available !== false;
-                    const div = document.createElement('div');
-                    div.className = 'bg-white p-3 rounded-xl border border-brand-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm';
-                    div.innerHTML = `
-                        <div class="min-w-0 flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full shrink-0 ${isAvail ? 'bg-emerald-500' : 'bg-red-400'}"></span>
-                            <span class="text-sm font-medium ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${escapeHtml(item.name)}</span>
-                        </div>
-                        <div class="flex items-center justify-end gap-1.5 shrink-0">
-                            <button onclick="toggleCakeOption('massa', ${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
-                                ${isAvail ? 'Disponível' : 'Esgotada'}
-                            </button>
-                            <button onclick="editCakeOption('massa', ${Number(item.id)})" title="Editar nome" aria-label="Editar nome da massa" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
-                                <i class="fa-solid fa-pen"></i>
-                            </button>
-                            <button onclick="deleteCakeOption('massa', ${Number(item.id)})" title="Remover" aria-label="Remover massa" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
-                                <i class="fa-solid fa-trash"></i>
-                            </button>
-                        </div>
-                    `;
-                    massasListEl.appendChild(div);
-                });
-            }
+            renderAdminCakeOptionList(massasListEl, cakeMassas, 'massa', 'Nenhuma massa cadastrada.', 'Esgotada', 'da massa', 'massa');
+            renderAdminCakeOptionList(recheiosListEl, cakeRecheios, 'recheio', 'Nenhum recheio cadastrado.', 'Esgotado', 'do recheio', 'recheio');
+        }
 
-            recheiosListEl.innerHTML = '';
-            if (cakeRecheios.length === 0) {
-                recheiosListEl.innerHTML = `<p class="text-xs text-brand-500 text-center py-4">Nenhum recheio cadastrado.</p>`;
-            } else {
-                cakeRecheios.forEach(item => {
-                    const isAvail = item.available !== false;
-                    const div = document.createElement('div');
-                    div.className = 'bg-white p-3 rounded-xl border border-brand-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm';
-                    div.innerHTML = `
-                        <div class="min-w-0 flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full shrink-0 ${isAvail ? 'bg-emerald-500' : 'bg-red-400'}"></span>
-                            <span class="text-sm font-medium ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${escapeHtml(item.name)}</span>
-                        </div>
-                        <div class="flex items-center justify-end gap-1.5 shrink-0">
-                            <button onclick="toggleCakeOption('recheio', ${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
-                                ${isAvail ? 'Disponível' : 'Esgotado'}
-                            </button>
-                            <button onclick="editCakeOption('recheio', ${Number(item.id)})" title="Editar nome" aria-label="Editar nome do recheio" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
-                                <i class="fa-solid fa-pen"></i>
-                            </button>
-                            <button onclick="deleteCakeOption('recheio', ${Number(item.id)})" title="Remover" aria-label="Remover recheio" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
-                                <i class="fa-solid fa-trash"></i>
-                            </button>
-                        </div>
-                    `;
-                    recheiosListEl.appendChild(div);
-                });
+        function renderAdminCakeOptionList(containerEl, list, type, emptyMessage, unavailableText, editAriaSuffix, deleteAriaSuffix) {
+            containerEl.innerHTML = '';
+            if (list.length === 0) {
+                containerEl.innerHTML = `<p class="text-xs text-brand-500 text-center py-4">${emptyMessage}</p>`;
+                return;
             }
+            list.forEach(item => {
+                const isAvail = item.available !== false;
+                const div = document.createElement('div');
+                div.className = 'bg-white p-3 rounded-xl border border-brand-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-sm';
+                div.innerHTML = `
+                    <div class="min-w-0 flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full shrink-0 ${isAvail ? 'bg-emerald-500' : 'bg-red-400'}"></span>
+                        <span class="text-sm font-medium ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${escapeHtml(item.name)}</span>
+                    </div>
+                    <div class="flex items-center justify-end gap-1.5 shrink-0">
+                        <button onclick="toggleCakeOption('${type}', ${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                            ${isAvail ? 'Disponível' : unavailableText}
+                        </button>
+                        <button onclick="editCakeOption('${type}', ${Number(item.id)})" title="Editar nome" aria-label="Editar nome ${editAriaSuffix}" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
+                            <i class="fa-solid fa-pen"></i>
+                        </button>
+                        <button onclick="deleteCakeOption('${type}', ${Number(item.id)})" title="Remover" aria-label="Remover ${deleteAriaSuffix}" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
+                            <i class="fa-solid fa-trash"></i>
+                        </button>
+                    </div>
+                `;
+                containerEl.appendChild(div);
+            });
         }
 
         function addCakeSize(event) {
