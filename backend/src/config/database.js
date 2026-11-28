@@ -157,7 +157,26 @@ const INITIAL_DATA = {
       items: [{ name: 'Bolo Ninho com Morangos Frescos', quantity: 1, price: 120 }],
       created_at: new Date().toISOString()
     }
-  ]
+  ],
+  cake_options: {
+    sizes: [
+      { id: 1, name: 'Pequeno (1.5kg)', slices: 'Aprox. 12 fatias', price: 95.00, available: true },
+      { id: 2, name: 'Médio (2.5kg)', slices: 'Aprox. 25 fatias', price: 150.00, available: true },
+      { id: 3, name: 'Grande (4.0kg)', slices: 'Aprox. 40 fatias', price: 230.00, available: true }
+    ],
+    massas: [
+      { id: 1, name: 'Massa Pão de Ló Branco Amanteigado', available: true },
+      { id: 2, name: 'Massa de Chocolate Belga 50%', available: true },
+      { id: 3, name: 'Massa Red Velvet', available: true },
+      { id: 4, name: 'Massa Chiffon de Baunilha', available: true }
+    ],
+    recheios: [
+      { id: 1, name: 'Ninho Trufado com Morangos', available: true },
+      { id: 2, name: 'Brigadeiro Gourmet Belga', available: true },
+      { id: 3, name: 'Doce de Leite com Nozes Artesanais', available: true },
+      { id: 4, name: 'Dois Amores (Preto e Branco)', available: true }
+    ]
+  }
 };
 
 let pool = null;
@@ -479,6 +498,23 @@ async function updateOrderStatus(id, status) {
   return db.orders[idx];
 }
 
+async function getCakeOptions() {
+  const db = readLocalDb();
+  return db.cake_options || INITIAL_DATA.cake_options;
+}
+
+async function updateCakeOptions({ sizes, massas, recheios }) {
+  const db = readLocalDb();
+  const current = db.cake_options || INITIAL_DATA.cake_options;
+  db.cake_options = {
+    sizes: Array.isArray(sizes) ? sizes : current.sizes,
+    massas: Array.isArray(massas) ? massas : current.massas,
+    recheios: Array.isArray(recheios) ? recheios : current.recheios
+  };
+  writeLocalDb(db);
+  return db.cake_options;
+}
+
 module.exports = {
   initDatabase,
   getStorageMode,
@@ -489,5 +525,7 @@ module.exports = {
   deleteProduct,
   createOrder,
   getOrders,
-  updateOrderStatus
+  updateOrderStatus,
+  getCakeOptions,
+  updateCakeOptions
 };

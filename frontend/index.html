@@ -401,7 +401,7 @@
                         <i class="fa-solid fa-cake-candles mr-1"></i> Gerenciar Cardápio (<span id="admin-product-count">0</span>)
                     </button>
                     <button id="btn-admin-cake" onclick="switchAdminSubTab('cake')" class="px-4 py-2 rounded-xl text-xs font-bold bg-brand-100 text-brand-800 hover:bg-brand-200 transition">
-                        <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Massas & Recheios (Montar Bolo)
+                        <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Personalizador (Tamanhos, Massas & Recheios)
                     </button>
                 </div>
 
@@ -419,8 +419,32 @@
                     </div>
                 </div>
 
-                <!-- Sub-section 3: Editar Massas e Recheios Disponíveis -->
+                <!-- Sub-section 3: Editar Tamanhos, Massas e Recheios Disponíveis -->
                 <div id="admin-section-cake" class="hidden space-y-6">
+                    <!-- Bloco 1: Tamanhos, Pesos e Preços -->
+                    <div class="bg-brand-50 p-4 sm:p-6 rounded-2xl border border-brand-200 space-y-4">
+                        <div class="flex items-center justify-between border-b border-brand-200 pb-3 gap-2">
+                            <div class="min-w-0">
+                                <h3 class="font-serif text-lg font-bold text-brand-900">1. Tamanhos, Pesos e Preços Disponíveis</h3>
+                                <p class="text-xs text-brand-500">Opções exibidas no passo 1 de "Montar Bolo" (edite nome/peso, fatias e valor)</p>
+                            </div>
+                            <span id="admin-sizes-count" class="bg-brand-900 text-gold text-xs font-bold px-2.5 py-1 rounded-full shrink-0">0</span>
+                        </div>
+
+                        <form onsubmit="addCakeSize(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                            <input type="text" id="new-size-name-input" required placeholder="Tamanho e Peso (ex: Gigante 5.0kg)" class="p-2.5 bg-white border border-brand-200 rounded-xl text-xs focus:outline-none focus:border-gold">
+                            <input type="text" id="new-size-slices-input" required placeholder="Rendimento (ex: Aprox. 55 fatias)" class="p-2.5 bg-white border border-brand-200 rounded-xl text-xs focus:outline-none focus:border-gold">
+                            <input type="number" step="0.01" min="1" id="new-size-price-input" required placeholder="Preço R$ (ex: 290.00)" class="p-2.5 bg-white border border-brand-200 rounded-xl text-xs focus:outline-none focus:border-gold">
+                            <button type="submit" class="gold-gradient text-brand-950 px-4 py-2.5 rounded-xl text-xs font-bold shadow hover:opacity-90 transition shrink-0">
+                                <i class="fa-solid fa-plus mr-1"></i> Adicionar Tamanho
+                            </button>
+                        </form>
+
+                        <div id="admin-sizes-list" class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <!-- Gerado via JS -->
+                        </div>
+                    </div>
+
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <!-- Coluna Massas -->
                         <div class="bg-brand-50 p-4 sm:p-6 rounded-2xl border border-brand-200 space-y-4">
@@ -968,6 +992,12 @@
             }
         ];
 
+        let cakeSizes = JSON.parse(localStorage.getItem('encantos_cake_sizes')) || [
+            { id: 1, name: 'Pequeno (1.5kg)', slices: 'Aprox. 12 fatias', price: 95.00, available: true },
+            { id: 2, name: 'Médio (2.5kg)', slices: 'Aprox. 25 fatias', price: 150.00, available: true },
+            { id: 3, name: 'Grande (4.0kg)', slices: 'Aprox. 40 fatias', price: 230.00, available: true }
+        ];
+
         let cakeMassas = JSON.parse(localStorage.getItem('encantos_cake_massas')) || [
             { id: 1, name: 'Massa Pão de Ló Branco Amanteigado', available: true },
             { id: 2, name: 'Massa de Chocolate Belga 50%', available: true },
@@ -1118,6 +1148,27 @@
                             available: p.available !== false,
                             options: p.options || []
                         }));
+                    }
+                }
+            } catch (e) {}
+
+            try {
+                const cakeRes = await fetch(`${API_BASE}/cake-options`);
+                if (cakeRes.ok) {
+                    const cakeOpts = await cakeRes.json();
+                    if (cakeOpts) {
+                        if (Array.isArray(cakeOpts.sizes) && cakeOpts.sizes.length > 0) {
+                            cakeSizes = cakeOpts.sizes;
+                            localStorage.setItem('encantos_cake_sizes', JSON.stringify(cakeSizes));
+                        }
+                        if (Array.isArray(cakeOpts.massas) && cakeOpts.massas.length > 0) {
+                            cakeMassas = cakeOpts.massas;
+                            localStorage.setItem('encantos_cake_massas', JSON.stringify(cakeMassas));
+                        }
+                        if (Array.isArray(cakeOpts.recheios) && cakeOpts.recheios.length > 0) {
+                            cakeRecheios = cakeOpts.recheios;
+                            localStorage.setItem('encantos_cake_recheios', JSON.stringify(cakeRecheios));
+                        }
                     }
                 }
             } catch (e) {}
@@ -1748,9 +1799,34 @@
         }
 
         function renderCakeBuilderOptions() {
+            const sizesContainer = document.getElementById('cake-sizes');
             const massaSelect = document.getElementById('cake-massa');
             const recheiosContainer = document.getElementById('cake-recheios-list');
             if (!massaSelect || !recheiosContainer) return;
+
+            if (sizesContainer) {
+                const availSizes = cakeSizes.filter(s => s.available !== false);
+                sizesContainer.innerHTML = '';
+                if (availSizes.length === 0) {
+                    sizesContainer.innerHTML = `<p class="text-xs text-brand-500 col-span-3">Consulte os tamanhos disponíveis pelo atendimento.</p>`;
+                } else {
+                    availSizes.forEach((s, idx) => {
+                        const priceVal = Number(s.price) || 95;
+                        const label = document.createElement('label');
+                        label.className = 'border-2 border-brand-200 rounded-2xl p-4 cursor-pointer hover:border-gold flex flex-col justify-between transition bg-brand-50/50';
+                        label.innerHTML = `
+                            <input type="radio" name="cake-size" value="${escapeHtml(s.name)} - ${escapeHtml(s.slices)}" data-price="${priceVal}" ${idx === 0 ? 'checked' : ''} onchange="updateCustomCakePrice()" class="mb-3 accent-brand-900">
+                            <div>
+                                <span class="font-bold text-sm block text-brand-900">${escapeHtml(s.name)}</span>
+                                <span class="text-xs text-brand-500">${escapeHtml(s.slices)}</span>
+                            </div>
+                            <span class="text-gold font-bold text-base mt-3">R$ ${priceVal.toFixed(2).replace('.', ',')}</span>
+                        `;
+                        sizesContainer.appendChild(label);
+                    });
+                    updateCustomCakePrice();
+                }
+            }
 
             const availMassas = cakeMassas.filter(m => m.available !== false);
             massaSelect.innerHTML = '';
@@ -1785,22 +1861,81 @@
             }
         }
 
-        function saveCakeOptionsStorage() {
+        async function saveCakeOptionsStorage() {
+            localStorage.setItem('encantos_cake_sizes', JSON.stringify(cakeSizes));
             localStorage.setItem('encantos_cake_massas', JSON.stringify(cakeMassas));
             localStorage.setItem('encantos_cake_recheios', JSON.stringify(cakeRecheios));
             renderCakeBuilderOptions();
             renderAdminCakeOptions();
+
+            if (isAdminAuthenticated && adminToken) {
+                try {
+                    await fetch(`${API_BASE}/cake-options`, {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${adminToken}`
+                        },
+                        body: JSON.stringify({
+                            sizes: cakeSizes,
+                            massas: cakeMassas,
+                            recheios: cakeRecheios
+                        })
+                    });
+                } catch (e) {}
+            }
         }
 
         function renderAdminCakeOptions() {
+            const sizesListEl = document.getElementById('admin-sizes-list');
+            const sizesCountEl = document.getElementById('admin-sizes-count');
             const massasListEl = document.getElementById('admin-massas-list');
             const recheiosListEl = document.getElementById('admin-recheios-list');
             const massasCountEl = document.getElementById('admin-massas-count');
             const recheiosCountEl = document.getElementById('admin-recheios-count');
             if (!massasListEl || !recheiosListEl) return;
 
+            if (sizesCountEl) sizesCountEl.innerText = cakeSizes.length;
             massasCountEl.innerText = cakeMassas.length;
             recheiosCountEl.innerText = cakeRecheios.length;
+
+            if (sizesListEl) {
+                sizesListEl.innerHTML = '';
+                if (cakeSizes.length === 0) {
+                    sizesListEl.innerHTML = `<p class="text-xs text-brand-500 text-center py-4 col-span-3">Nenhum tamanho cadastrado.</p>`;
+                } else {
+                    cakeSizes.forEach(item => {
+                        const isAvail = item.available !== false;
+                        const priceFormatted = (Number(item.price) || 0).toFixed(2).replace('.', ',');
+                        const div = document.createElement('div');
+                        div.className = 'bg-white p-3.5 rounded-xl border border-brand-200 flex flex-col justify-between gap-3 shadow-sm';
+                        div.innerHTML = `
+                            <div class="space-y-1">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex items-center gap-2 min-w-0">
+                                        <span class="w-2 h-2 rounded-full shrink-0 ${isAvail ? 'bg-emerald-500' : 'bg-red-400'}"></span>
+                                        <span class="text-sm font-bold ${isAvail ? 'text-brand-900' : 'text-brand-400 line-through'} break-words">${escapeHtml(item.name)}</span>
+                                    </div>
+                                    <span class="text-sm font-bold text-gold shrink-0">R$ ${priceFormatted}</span>
+                                </div>
+                                <p class="text-xs text-brand-500 pl-4">${escapeHtml(item.slices)}</p>
+                            </div>
+                            <div class="flex items-center justify-end gap-1.5 pt-2 border-t border-brand-100">
+                                <button onclick="toggleCakeSize(${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                                    ${isAvail ? 'Disponível' : 'Esgotado'}
+                                </button>
+                                <button onclick="editCakeSize(${Number(item.id)})" title="Editar tamanho, fatias e preço" aria-label="Editar tamanho e peso" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                                <button onclick="deleteCakeSize(${Number(item.id)})" title="Remover tamanho" aria-label="Remover tamanho" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
+                                    <i class="fa-solid fa-trash"></i>
+                                </button>
+                            </div>
+                        `;
+                        sizesListEl.appendChild(div);
+                    });
+                }
+            }
 
             massasListEl.innerHTML = '';
             if (cakeMassas.length === 0) {
@@ -1859,6 +1994,82 @@
                     recheiosListEl.appendChild(div);
                 });
             }
+        }
+
+        function addCakeSize(event) {
+            event.preventDefault();
+            if (!isAdminAuthenticated) {
+                openAdminLoginModal();
+                return;
+            }
+            const nameEl = document.getElementById('new-size-name-input');
+            const slicesEl = document.getElementById('new-size-slices-input');
+            const priceEl = document.getElementById('new-size-price-input');
+
+            const name = nameEl.value.trim();
+            const slices = slicesEl.value.trim();
+            const price = parseFloat(priceEl.value);
+
+            if (!name || !slices || !Number.isFinite(price) || price <= 0) {
+                showToast('Dados Inválidos', 'Informe tamanho/peso, fatias e um preço válido.');
+                return;
+            }
+
+            cakeSizes.push({ id: Date.now(), name, slices, price, available: true });
+            nameEl.value = '';
+            slicesEl.value = '';
+            priceEl.value = '';
+            saveCakeOptionsStorage();
+            showToast('Tamanho Adicionado', `"${name}" (R$ ${price.toFixed(2).replace('.', ',')}) foi incluído.`);
+        }
+
+        function toggleCakeSize(id) {
+            if (!isAdminAuthenticated) {
+                openAdminLoginModal();
+                return;
+            }
+            const item = cakeSizes.find(s => s.id === id);
+            if (!item) return;
+            item.available = item.available === false ? true : false;
+            saveCakeOptionsStorage();
+            showToast('Disponibilidade Atualizada', `${item.name}: ${item.available ? 'Disponível' : 'Esgotado'}`);
+        }
+
+        function editCakeSize(id) {
+            if (!isAdminAuthenticated) {
+                openAdminLoginModal();
+                return;
+            }
+            const item = cakeSizes.find(s => s.id === id);
+            if (!item) return;
+
+            const newName = prompt('Editar Tamanho e Peso (ex: Pequeno (1.5kg)):', item.name);
+            if (newName === null) return;
+            const newSlices = prompt('Editar Rendimento em Fatias (ex: Aprox. 12 fatias):', item.slices);
+            if (newSlices === null) return;
+            const newPriceStr = prompt('Editar Preço em R$ (ex: 95.00):', String(item.price));
+            if (newPriceStr === null) return;
+
+            const parsedPrice = parseFloat(String(newPriceStr).replace(',', '.'));
+            if (newName.trim()) item.name = newName.trim();
+            if (newSlices.trim()) item.slices = newSlices.trim();
+            if (Number.isFinite(parsedPrice) && parsedPrice > 0) {
+                item.price = parsedPrice;
+            }
+
+            saveCakeOptionsStorage();
+            showToast('Tamanho Atualizado', `${item.name} — R$ ${item.price.toFixed(2).replace('.', ',')}`);
+        }
+
+        function deleteCakeSize(id) {
+            if (!isAdminAuthenticated) {
+                openAdminLoginModal();
+                return;
+            }
+            if (!confirm('Deseja remover esta opção de tamanho e peso?')) return;
+            cakeSizes = cakeSizes.filter(s => s.id !== id);
+            saveCakeOptionsStorage();
+            showToast('Tamanho Removido', 'Opção de tamanho excluída com sucesso.');
         }
 
         function addCakeOption(event, type) {

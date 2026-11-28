@@ -226,7 +226,7 @@ function createFrontendHarness({ searchParams = '' } = {}) {
 
   vm.createContext(sandbox);
   vm.runInContext(
-    `${scriptCode}\n;globalThis.__state = { get products() { return products; }, get cart() { return cart; }, get orders() { return orders; }, get cakeMassas() { return cakeMassas; }, get cakeRecheios() { return cakeRecheios; }, get isAdminAuthenticated() { return isAdminAuthenticated; }, get adminToken() { return adminToken; }, get currentFilter() { return currentFilter; } };`,
+    `${scriptCode}\n;globalThis.__state = { get products() { return products; }, get cart() { return cart; }, get orders() { return orders; }, get cakeSizes() { return cakeSizes; }, get cakeMassas() { return cakeMassas; }, get cakeRecheios() { return cakeRecheios; }, get isAdminAuthenticated() { return isAdminAuthenticated; }, get adminToken() { return adminToken; }, get currentFilter() { return currentFilter; } };`,
     sandbox
   );
 
@@ -1036,6 +1036,27 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
 
     ui.sandbox.deleteCakeOption('massa', addedMassaId);
     assert.equal(ui.sandbox.__state.cakeMassas.length, initialMassasCount);
+
+    // 5b. Gestão de Tamanhos, Pesos e Preços do Personalizador ("1. Escolha o Tamanho e Peso")
+    const initialSizesCount = ui.sandbox.__state.cakeSizes.length;
+    ui.getEl('new-size-name-input').value = 'Extra Grande (5.0kg)';
+    ui.getEl('new-size-slices-input').value = 'Aprox. 55 fatias';
+    ui.getEl('new-size-price-input').value = '290.00';
+    ui.sandbox.addCakeSize({ preventDefault: () => {} });
+    assert.equal(ui.sandbox.__state.cakeSizes.length, initialSizesCount + 1);
+
+    const addedSizeId = ui.sandbox.__state.cakeSizes[ui.sandbox.__state.cakeSizes.length - 1].id;
+    ui.sandbox.toggleCakeSize(addedSizeId);
+    assert.equal(ui.sandbox.__state.cakeSizes.find((s) => s.id === addedSizeId).available, false);
+
+    ui.sandbox.deleteCakeSize(addedSizeId);
+    assert.equal(ui.sandbox.__state.cakeSizes.length, initialSizesCount);
+
+    // Verifica persistência na API /api/cake-options
+    const cakeOptsApi = await request('GET', '/api/cake-options');
+    assert.equal(cakeOptsApi.status, 200);
+    assert.ok(Array.isArray(cakeOptsApi.json.sizes));
+    assert.equal(cakeOptsApi.json.sizes.length, initialSizesCount);
 
     // 6. Criar produto via modal Admin da UI e sincronizar com o backend
     ui.sandbox.openAdminProductModal();

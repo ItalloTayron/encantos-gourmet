@@ -255,6 +255,19 @@ async function handleRequest(req, rawRes) {
     return productController.listCategories(req, res);
   }
 
+  if (pathname === '/api/cake-options' && req.method === 'GET') {
+    const opts = await db.getCakeOptions();
+    return res.json(opts);
+  }
+
+  if (pathname === '/api/cake-options' && req.method === 'PUT') {
+    if (!isAuthorizedAdmin(req)) {
+      return res.status(401).json({ error: 'Acesso negado. Faça login como lojista para alterar opções de bolo.' });
+    }
+    const updated = await db.updateCakeOptions(req.body || {});
+    return res.json(updated);
+  }
+
   if (pathname === '/api/products' && req.method === 'GET') {
     return productController.listProducts(req, res);
   }

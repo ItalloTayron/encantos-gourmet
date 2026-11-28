@@ -161,6 +161,12 @@ exports.createOrder = async (req, res) => {
 
     const catalog = await db.getProducts({ includeUnavailable: true });
     const catalogById = new Map(catalog.map((p) => [Number(p.id), p]));
+    const cakeOpts = await db.getCakeOptions();
+    const configuredSizes = Array.isArray(cakeOpts?.sizes) ? cakeOpts.sizes : [];
+    const minCustomCakePrice =
+      configuredSizes.length > 0
+        ? Math.max(1, Math.min(...configuredSizes.map((s) => Number(s.price) || 95)))
+        : 95.0;
 
     const sanitizedItems = items.slice(0, 50).map((item) => {
       const dbProd = catalogById.get(Number(item.id));
@@ -185,13 +191,16 @@ exports.createOrder = async (req, res) => {
           }
         }
       } else {
-        // Bolo Personalizado ("Montar Bolo") ou item customizado: valida faixa oficial de preço (P=95, M=150, G=230)
-        if (/4\.0\s*kg/i.test(rawDetails) || /4\s*kg/i.test(String(item.name || ''))) {
+        // Bolo Personalizado ("Montar Bolo"): verifica tamanho configurado pelo lojista
+        const matchedSize = configuredSizes.find((s) => s.name && rawDetails.includes(s.name));
+        if (matchedSize && Number(matchedSize.price) > 0) {
+          unitPrice = Number(matchedSize.price);
+        } else if (/4\.0\s*kg/i.test(rawDetails) || /4\s*kg/i.test(String(item.name || ''))) {
           unitPrice = 230.0;
         } else if (/2\.5\s*kg/i.test(rawDetails) || /2\.5\s*kg/i.test(String(item.name || ''))) {
           unitPrice = 150.0;
         } else {
-          unitPrice = Math.max(95.0, Number(item.price) || 95.0);
+          unitPrice = Math.max(minCustomCakePrice, Number(item.price) || minCustomCakePrice);
         }
       }
 
