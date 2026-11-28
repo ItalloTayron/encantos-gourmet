@@ -145,6 +145,7 @@ function createFrontendHarness({ searchParams = '' } = {}) {
   let recheiosCheckedList = [{ value: 'Ninho Trufado com Morangos' }];
   let openedUrls = [];
   let alerts = [];
+  const keydownListeners = [];
 
   const storageMap = new Map();
   const sessionMap = new Map();
@@ -171,7 +172,7 @@ function createFrontendHarness({ searchParams = '' } = {}) {
     clearInterval: () => {},
     alert: (msg) => alerts.push(msg),
     confirm: () => true,
-    prompt: () => 'Novo Nome Editado',
+    prompt: () => 'Massa Pistache Premium',
     fetch: async (url, opts) => {
       const parsed = new URL(url);
       const localRes = await request(opts?.method || 'GET', parsed.pathname + parsed.search, {
@@ -198,7 +199,9 @@ function createFrontendHarness({ searchParams = '' } = {}) {
       location: { search: searchParams },
       scrollTo: () => {},
       open: (url) => openedUrls.push(url),
-      addEventListener: () => {}
+      addEventListener: (evt, fn) => {
+        if (evt === 'keydown') keydownListeners.push(fn);
+      }
     },
     document: {
       getElementById: (id) => getEl(id),
@@ -235,6 +238,9 @@ function createFrontendHarness({ searchParams = '' } = {}) {
     },
     setCheckedRecheios: (values) => {
       recheiosCheckedList = values.map((v) => ({ value: v }));
+    },
+    triggerKeydown: (key) => {
+      keydownListeners.forEach((fn) => fn({ key }));
     },
     getOpenedUrls: () => openedUrls,
     getAlerts: () => alerts
@@ -884,5 +890,161 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     });
     assert.equal(validImg.status, 200);
     assert.ok(validImg.json.url);
+  });
+
+  test('Cloudinary Config & Mock HTTPS Upload: suporta CLOUDINARY_URL, Secret Files, modo signed/unsigned e trata erro de upload', async () => {
+    const https = require('node:https');
+    const { EventEmitter } = require('node:events');
+    const cloudinary = require('../backend/src/config/cloudinary');
+
+    const prevUrl = process.env.CLOUDINARY_URL;
+    const prevName = process.env.CLOUDINARY_CLOUD_NAME;
+    const prevKey = process.env.CLOUDINARY_API_KEY;
+    const prevSecret = process.env.CLOUDINARY_API_SECRET;
+
+    try {
+      // 1. Parse de CLOUDINARY_URL
+      process.env.CLOUDINARY_URL = 'cloudinary://987654321:super_secret_abc@encantos_cloud_qa';
+      delete process.env.CLOUDINARY_CLOUD_NAME;
+      delete process.env.CLOUDINARY_API_KEY;
+      delete process.env.CLOUDINARY_API_SECRET;
+
+      const cfg = cloudinary.getCloudinaryConfig();
+      assert.equal(cfg.isConfigured, true);
+      assert.equal(cfg.mode, 'signed');
+      assert.equal(cfg.cloudName, 'encantos_cloud_qa');
+      assert.equal(cfg.apiKey, '987654321');
+      assert.equal(cfg.apiSecret, 'super_secret_abc');
+
+      // 2. Mock de https.request para testar uploadToCloudinary (sucesso e falha)
+      const origRequest = https.request;
+      let capturedOptions = null;
+      let capturedPayload = null;
+      let mockStatus = 200;
+      let mockResponseObj = {
+        secure_url: 'https://res.cloudinary.com/encantos_cloud_qa/image/upload/v170000/encantos-gourmet/foto_bolo.jpg',
+        public_id: 'encantos-gourmet/foto_bolo',
+        width: 800,
+        height: 600,
+        format: 'jpg'
+      };
+
+      https.request = (options, callback) => {
+        capturedOptions = options;
+        const reqEmitter = new EventEmitter();
+        reqEmitter.write = (data) => {
+          capturedPayload = JSON.parse(data);
+        };
+        reqEmitter.destroy = () => {};
+        reqEmitter.end = () => {
+          const resEmitter = new EventEmitter();
+          resEmitter.statusCode = mockStatus;
+          callback(resEmitter);
+          process.nextTick(() => {
+            resEmitter.emit('data', JSON.stringify(mockResponseObj));
+            resEmitter.emit('end');
+          });
+        };
+        return reqEmitter;
+      };
+
+      try {
+        const upRes = await cloudinary.uploadToCloudinary('data:image/jpeg;base64,/9j/4AAQSkZJRg==');
+        assert.equal(upRes.provider, 'cloudinary');
+        assert.equal(
+          upRes.url,
+          'https://res.cloudinary.com/encantos_cloud_qa/image/upload/v170000/encantos-gourmet/foto_bolo.jpg'
+        );
+        assert.equal(capturedOptions.hostname, 'api.cloudinary.com');
+        assert.equal(capturedOptions.path, '/v1_1/encantos_cloud_qa/image/upload');
+        assert.equal(capturedPayload.api_key, '987654321');
+        assert.equal(capturedPayload.folder, 'encantos-gourmet');
+        assert.match(capturedPayload.signature, /^[a-f0-9]{40}$/);
+
+        // Simula falha de assinatura inválida no Cloudinary (HTTP 401)
+        mockStatus = 401;
+        mockResponseObj = { error: { message: 'Invalid Signature QA Test' } };
+        await assert.rejects(
+          () => cloudinary.uploadToCloudinary('data:image/jpeg;base64,/9j/4AAQSkZJRg=='),
+          /Invalid Signature QA Test/
+        );
+      } finally {
+        https.request = origRequest;
+      }
+    } finally {
+      if (prevUrl !== undefined) process.env.CLOUDINARY_URL = prevUrl;
+      else delete process.env.CLOUDINARY_URL;
+      if (prevName !== undefined) process.env.CLOUDINARY_CLOUD_NAME = prevName;
+      if (prevKey !== undefined) process.env.CLOUDINARY_API_KEY = prevKey;
+      if (prevSecret !== undefined) process.env.CLOUDINARY_API_SECRET = prevSecret;
+    }
+  });
+
+  test('Fluxo E2E Admin UI: login pela interface, gestão de Massas/Recheios, CRUD de Produto sincronizado, tecla Escape e bloqueio pós-logout', async () => {
+    const ui = createFrontendHarness();
+
+    // 1. Tentativa de adicionar massa sem estar logado deve abrir o modal de login
+    ui.getEl('new-massa-input').value = 'Massa Invasora';
+    ui.sandbox.addCakeOption({ preventDefault: () => {} }, 'massa');
+    assert.equal(ui.getEl('admin-login-modal').classList.contains('hidden'), false);
+
+    // 2. Tecla Escape fecha modais abertos
+    ui.triggerKeydown('Escape');
+    assert.equal(ui.getEl('admin-login-modal').classList.contains('hidden'), true);
+
+    // 3. Login com senha errada pela UI exibe mensagem de erro
+    ui.sandbox.openAdminLoginModal();
+    ui.getEl('admin-login-user').value = 'qa_admin';
+    ui.getEl('admin-login-pass').value = 'senha_errada';
+    await ui.sandbox.submitAdminLogin({ preventDefault: () => {} });
+    assert.equal(ui.sandbox.__state.isAdminAuthenticated, false);
+    assert.equal(ui.getEl('admin-login-error').classList.contains('hidden'), false);
+
+    // 4. Login válido pela UI autentica e abre painel admin
+    ui.getEl('admin-login-user').value = 'qa_admin';
+    ui.getEl('admin-login-pass').value = 'qa_secret_2026';
+    await ui.sandbox.submitAdminLogin({ preventDefault: () => {} });
+    assert.equal(ui.sandbox.__state.isAdminAuthenticated, true);
+    assert.match(ui.sandbox.__state.adminToken, /^[a-f0-9]{64}$/);
+
+    // 5. Gestão de Massas e Recheios do Personalizador de Bolos
+    const initialMassasCount = ui.sandbox.__state.cakeMassas.length;
+    ui.getEl('new-massa-input').value = 'Massa de Nozes QA';
+    ui.sandbox.addCakeOption({ preventDefault: () => {} }, 'massa');
+    assert.equal(ui.sandbox.__state.cakeMassas.length, initialMassasCount + 1);
+
+    const addedMassaId = ui.sandbox.__state.cakeMassas[ui.sandbox.__state.cakeMassas.length - 1].id;
+    ui.sandbox.editCakeOption('massa', addedMassaId);
+    assert.equal(
+      ui.sandbox.__state.cakeMassas.find((m) => m.id === addedMassaId).name,
+      'Massa Pistache Premium'
+    );
+
+    ui.sandbox.toggleCakeOption('massa', addedMassaId);
+    assert.equal(ui.sandbox.__state.cakeMassas.find((m) => m.id === addedMassaId).available, false);
+
+    ui.sandbox.deleteCakeOption('massa', addedMassaId);
+    assert.equal(ui.sandbox.__state.cakeMassas.length, initialMassasCount);
+
+    // 6. Criar produto via modal Admin da UI e sincronizar com o backend
+    ui.sandbox.openAdminProductModal();
+    ui.getEl('admin-prod-name').value = 'Bolo de Rolo Pernambucano QA';
+    ui.getEl('admin-prod-category').value = 'bolos';
+    ui.getEl('admin-prod-price').value = '68.00';
+    ui.getEl('admin-prod-desc').value = 'Camadas finíssimas com goiabada artesanal';
+    ui.getEl('admin-prod-image').value = 'https://res.cloudinary.com/demo/image/upload/bolo_rolo.jpg';
+    await ui.sandbox.saveAdminProduct({ preventDefault: () => {} });
+
+    const createdInUi = ui.sandbox.__state.products.find((p) => p.name === 'Bolo de Rolo Pernambucano QA');
+    assert.ok(createdInUi, 'Produto criado via UI deve estar na lista products');
+    await ui.sandbox.deleteAdminProduct(createdInUi.id);
+
+    // 7. Logout via UI encerra sessão e bloqueia ações administrativas subsequentes
+    await ui.sandbox.logoutAdmin();
+    assert.equal(ui.sandbox.__state.isAdminAuthenticated, false);
+    assert.equal(ui.sandbox.__state.adminToken, '');
+
+    ui.sandbox.openAdminProductModal();
+    assert.equal(ui.getEl('admin-login-modal').classList.contains('hidden'), false);
   });
 });

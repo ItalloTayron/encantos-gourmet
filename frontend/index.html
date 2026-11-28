@@ -1768,10 +1768,10 @@
                             <button onclick="toggleCakeOption('massa', ${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
                                 ${isAvail ? 'Disponível' : 'Esgotada'}
                             </button>
-                            <button onclick="editCakeOption('massa', ${Number(item.id)})" title="Editar nome" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
+                            <button onclick="editCakeOption('massa', ${Number(item.id)})" title="Editar nome" aria-label="Editar nome da massa" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
                                 <i class="fa-solid fa-pen"></i>
                             </button>
-                            <button onclick="deleteCakeOption('massa', ${Number(item.id)})" title="Remover" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
+                            <button onclick="deleteCakeOption('massa', ${Number(item.id)})" title="Remover" aria-label="Remover massa" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
                                 <i class="fa-solid fa-trash"></i>
                             </button>
                         </div>
@@ -1797,10 +1797,10 @@
                             <button onclick="toggleCakeOption('recheio', ${Number(item.id)})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${isAvail ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
                                 ${isAvail ? 'Disponível' : 'Esgotado'}
                             </button>
-                            <button onclick="editCakeOption('recheio', ${Number(item.id)})" title="Editar nome" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
+                            <button onclick="editCakeOption('recheio', ${Number(item.id)})" title="Editar nome" aria-label="Editar nome do recheio" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-brand-100 text-brand-900 hover:bg-brand-200">
                                 <i class="fa-solid fa-pen"></i>
                             </button>
-                            <button onclick="deleteCakeOption('recheio', ${Number(item.id)})" title="Remover" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
+                            <button onclick="deleteCakeOption('recheio', ${Number(item.id)})" title="Remover" aria-label="Remover recheio" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-red-50 text-red-700 hover:bg-red-100">
                                 <i class="fa-solid fa-trash"></i>
                             </button>
                         </div>
@@ -2153,7 +2153,7 @@
                     products[idx] = { ...products[idx], name, category, price, desc, image };
                 }
                 try {
-                    await fetch(`${API_BASE}/products/${id}`, {
+                    const res = await fetch(`${API_BASE}/products/${id}`, {
                         method: 'PUT',
                         headers: {
                             'Content-Type': 'application/json',
@@ -2161,13 +2161,20 @@
                         },
                         body: JSON.stringify({ category_id: CATEGORY_ID_MAP[category] || 1, name, description: desc, price, image_url: image })
                     });
+                    if (res.ok) {
+                        const saved = await res.json();
+                        if (saved && idx !== -1) {
+                            products[idx].image = saved.image_url || products[idx].image;
+                        }
+                    }
                 } catch (e) {}
                 showToast('Produto Atualizado', `${name} foi atualizado no cardápio.`);
             } else {
                 const newId = products.length > 0 ? Math.max(...products.map(p => p.id)) + 1 : 1;
-                products.push({ id: newId, name, category, price, desc, image, available: true, options: [] });
+                const localItem = { id: newId, name, category, price, desc, image, available: true, options: [] };
+                products.push(localItem);
                 try {
-                    await fetch(`${API_BASE}/products`, {
+                    const res = await fetch(`${API_BASE}/products`, {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
@@ -2175,6 +2182,13 @@
                         },
                         body: JSON.stringify({ category_id: CATEGORY_ID_MAP[category] || 1, name, description: desc, price, image_url: image, available: true })
                     });
+                    if (res.ok) {
+                        const created = await res.json();
+                        if (created && created.id) {
+                            localItem.id = created.id;
+                            localItem.image = created.image_url || localItem.image;
+                        }
+                    }
                 } catch (e) {}
                 showToast('Produto Criado', `${name} foi adicionado ao cardápio.`);
             }
