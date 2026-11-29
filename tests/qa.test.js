@@ -1171,4 +1171,131 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     await ui.sandbox.confirmAdminDelete();
     await new Promise((r) => setTimeout(r, 50));
   });
+
+  test('Revisão Codex (P1 e P2): bloqueia login sem credenciais no env (503), rejeita produto pausado (400), rejeita >50 linhas (400), preserva detalhes no WhatsApp e mantém sacola em erro de API', async () => {
+    const adminAuth = require('../backend/src/middlewares/adminAuth');
+
+    // 1. [P1] Login administrativo desabilitado (503) quando ADMIN_USER / ADMIN_PASS estão ausentes
+    const prevUser = process.env.ADMIN_USER;
+    const prevPass = process.env.ADMIN_PASS;
+    try {
+      delete process.env.ADMIN_USER;
+      delete process.env.ADMIN_PASS;
+      let capturedStatus = 200;
+      let capturedBody = null;
+      const mockReq = { headers: {}, body: { username: 'admin', password: '1234' }, socket: {} };
+      const mockRes = {
+        status(code) {
+          capturedStatus = code;
+          return this;
+        },
+        json(obj) {
+          capturedBody = obj;
+          return this;
+        }
+      };
+      adminAuth.handleAdminLogin(mockReq, mockRes);
+      assert.equal(capturedStatus, 503);
+      assert.equal(capturedBody.authenticated, false);
+    } finally {
+      if (prevUser !== undefined) process.env.ADMIN_USER = prevUser;
+      if (prevPass !== undefined) process.env.ADMIN_PASS = prevPass;
+    }
+
+    // Login válido no servidor de testes para preparar cenários P2
+    const loginRes = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.55.1' }
+    });
+    const token = loginRes.json.token;
+
+    // 2. [P2] Rejeita pedido com mais de 50 linhas de itens (400) em vez de truncar silenciosamente
+    const fiftyOneItems = Array.from({ length: 51 }, (_, i) => ({
+      id: 3,
+      name: `Item ${i + 1}`,
+      quantity: 1
+    }));
+    const tooManyRes = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Cliente 51 Linhas',
+        customer_phone: '(64) 99269-6610',
+        delivery_type: 'pickup',
+        payment_method: 'Pix',
+        items: fiftyOneItems
+      }
+    });
+    assert.equal(tooManyRes.status, 400);
+    assert.match(tooManyRes.json.error, /50/);
+
+    // 3. [P2] Rejeita pedido contendo produto que foi pausado/esgotado pelo lojista (400)
+    await request('PATCH', '/api/products/6/toggle', {
+      headers: { Authorization: `Bearer ${token}` },
+      body: { available: false }
+    });
+
+    try {
+      const pausedOrderRes = await request('POST', '/api/orders', {
+        body: {
+          customer_name: 'Cliente Produto Pausado',
+          customer_phone: '(64) 99269-6610',
+          delivery_type: 'pickup',
+          payment_method: 'Pix',
+          items: [{ id: 6, quantity: 1 }]
+        }
+      });
+      assert.equal(pausedOrderRes.status, 400);
+      assert.match(pausedOrderRes.json.error, /esgotado|indisponível/i);
+
+      // 4. [P1] No frontend, quando a API retorna 400 (ex: produto pausado), a sacola é preservada e o WhatsApp NÃO abre com código falso
+      const ui = createFrontendHarness();
+      ui.sandbox.openProductModal(6);
+      ui.sandbox.addModalItemToCart();
+      assert.equal(ui.sandbox.__state.cart.length, 1);
+
+      ui.getEl('client-name').value = 'Cliente Erro Checkout';
+      ui.getEl('client-phone').value = '(64) 99269-6610';
+      ui.getEl('order-type').value = 'retirada';
+      await ui.sandbox.submitOrder({ preventDefault: () => {} });
+
+      assert.equal(
+        ui.sandbox.__state.cart.length,
+        1,
+        'A sacola deve ser preservada quando a API de pedido falha com 400/500'
+      );
+      assert.equal(
+        ui.getOpenedUrls().length,
+        0,
+        'O WhatsApp não deve ser aberto quando o registro do pedido falha no servidor'
+      );
+    } finally {
+      // Restaura disponibilidade do produto 6
+      await request('PATCH', '/api/products/6/toggle', {
+        headers: { Authorization: `Bearer ${token}` },
+        body: { available: true }
+      });
+    }
+
+    // 5. [P1] Mensagem de WhatsApp gerada pelo servidor preserva os detalhes de personalização (item.details)
+    const customOrderRes = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Cliente Detalhes WhatsApp',
+        customer_phone: '(64) 99269-6610',
+        delivery_type: 'pickup',
+        payment_method: 'Pix',
+        items: [
+          {
+            id: 1,
+            quantity: 1,
+            details: 'Tamanho: Aprox. 2.5kg (R$ 170); Obs: Escrever Parabéns Ana'
+          }
+        ]
+      }
+    });
+    assert.equal(customOrderRes.status, 201);
+    assert.match(customOrderRes.json.formatted_message, /Escrever Parabéns Ana/);
+    assert.match(
+      decodeURIComponent(customOrderRes.json.whatsapp_url),
+      /Escrever Parabéns Ana/
+    );
+  });
 });

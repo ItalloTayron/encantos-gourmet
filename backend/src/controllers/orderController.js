@@ -54,8 +54,8 @@ function formatCurrencyBRL(value) {
   });
 }
 
-function buildWhatsAppOrderUrl(order, whatsappNumber) {
-  const cleanPhone = String(whatsappNumber || process.env.WHATSAPP_NUMBER || '5564992696610').replace(/\D/g, '');
+function buildWhatsAppOrderUrl(order) {
+  const cleanPhone = String(process.env.WHATSAPP_NUMBER || '5564992696610').replace(/\D/g, '');
 
   const deliveryLabels = {
     delivery: '🛵 Delivery (Entrega em São Luís de Montes Belos)',
@@ -66,7 +66,8 @@ function buildWhatsAppOrderUrl(order, whatsappNumber) {
   const itemsLines = (order.items || [])
     .map((item) => {
       const subtotal = Number(item.price) * Number(item.quantity);
-      return `• ${item.quantity}x ${item.name} — ${formatCurrencyBRL(subtotal)}`;
+      const detailsPart = item.details ? ` (${item.details})` : '';
+      return `• ${item.quantity}x ${item.name}${detailsPart} — ${formatCurrencyBRL(subtotal)}`;
     })
     .join('\n');
 
@@ -201,6 +202,12 @@ exports.createOrder = async (req, res) => {
       });
     }
 
+    if (items.length > 50) {
+      return res.status(400).json({
+        error: 'O pedido excede o limite máximo de 50 itens diferentes na sacola. Reduza a quantidade de linhas para finalizar.'
+      });
+    }
+
     const locationResult = resolveDeliveryLocation({ delivery_type, address, table_number });
     if (locationResult.error) {
       return res.status(400).json({ error: locationResult.error });
@@ -209,6 +216,16 @@ exports.createOrder = async (req, res) => {
 
     const catalog = await db.getProducts({ includeUnavailable: true });
     const catalogById = new Map(catalog.map((p) => [Number(p.id), p]));
+
+    for (const item of items) {
+      const dbProd = catalogById.get(Number(item.id));
+      if (dbProd && dbProd.available === false) {
+        return res.status(400).json({
+          error: `O produto "${dbProd.name}" está esgotado/indisponível no momento. Remova-o da sacola para finalizar o pedido.`
+        });
+      }
+    }
+
     const cakeOpts = await db.getCakeOptions();
     const configuredSizes = Array.isArray(cakeOpts?.sizes) ? cakeOpts.sizes : [];
     const minCustomCakePrice =
@@ -216,7 +233,7 @@ exports.createOrder = async (req, res) => {
         ? Math.max(1, Math.min(...configuredSizes.map((s) => Number(s.price) || 95)))
         : 95.0;
 
-    const sanitizedItems = items.slice(0, 50).map((item) => {
+    const sanitizedItems = items.map((item) => {
       const dbProd = catalogById.get(Number(item.id));
       const rawDetails = item.details ? String(item.details).trim().slice(0, 300) : '';
       const unitPrice = resolveOrderItemPrice({
@@ -251,7 +268,7 @@ exports.createOrder = async (req, res) => {
       items: sanitizedItems
     });
 
-    const { whatsapp_url, formatted_message } = buildWhatsAppOrderUrl(savedOrder, whatsapp_number);
+    const { whatsapp_url, formatted_message } = buildWhatsAppOrderUrl(savedOrder);
     broadcastOrderEvent('order_created', savedOrder);
 
     res.status(201).json({

@@ -1,4 +1,26 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+function readEnvOrSecret(key) {
+  if (process.env[key] && String(process.env[key]).trim()) {
+    return String(process.env[key]).trim();
+  }
+  const secretPaths = [
+    `/etc/secrets/${key}`,
+    path.join(process.cwd(), key),
+    path.join(__dirname, '..', '..', '..', key)
+  ];
+  for (const p of secretPaths) {
+    try {
+      if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+        const val = fs.readFileSync(p, 'utf8').trim();
+        if (val) return val;
+      }
+    } catch (e) {}
+  }
+  return '';
+}
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 horas
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutos
@@ -6,6 +28,7 @@ const MAX_LOGIN_ATTEMPTS = 10;
 
 const revokedAdminTokens = new Map(); // token -> expiresAt
 const loginAttempts = new Map(); // ip -> { count, resetAt }
+const UNCONFIGURED_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
 
 // Limpeza periódica de tokens revogados e rate-limits expirados (evita vazamento de memória)
 setInterval(() => {
@@ -43,14 +66,25 @@ function isRateLimited(ip) {
 
 function getAdminCredentials() {
   return {
-    user: (process.env.ADMIN_USER || 'admin').trim().toLowerCase(),
-    pass: (process.env.ADMIN_PASS || '1234').trim()
+    user: readEnvOrSecret('ADMIN_USER').toLowerCase(),
+    pass: readEnvOrSecret('ADMIN_PASS')
   };
 }
 
-function getHmacSecret() {
+function areAdminCredentialsConfigured() {
   const creds = getAdminCredentials();
-  return process.env.SESSION_SECRET || `encantos-hmac-v2:${creds.user}:${creds.pass}`;
+  return Boolean(creds.user && creds.pass);
+}
+
+function getHmacSecret() {
+  if (process.env.SESSION_SECRET && String(process.env.SESSION_SECRET).trim()) {
+    return String(process.env.SESSION_SECRET).trim();
+  }
+  if (!areAdminCredentialsConfigured()) {
+    return UNCONFIGURED_FALLBACK_SECRET;
+  }
+  const creds = getAdminCredentials();
+  return `encantos-hmac-v2:${creds.user}:${creds.pass}`;
 }
 
 /**
@@ -79,6 +113,7 @@ function extractAdminToken(req) {
 }
 
 function verifyAdminToken(token) {
+  if (!areAdminCredentialsConfigured()) return false;
   if (!token || typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
   if (revokedAdminTokens.has(token)) return false;
 
@@ -103,6 +138,13 @@ function isAuthorizedAdmin(req) {
 }
 
 function handleAdminLogin(req, res) {
+  if (!areAdminCredentialsConfigured()) {
+    return res.status(503).json({
+      authenticated: false,
+      error: 'Login administrativo desabilitado. Configure ADMIN_USER e ADMIN_PASS nas variáveis de ambiente do servidor.'
+    });
+  }
+
   const clientIp = getClientIp(req);
   if (isRateLimited(clientIp)) {
     return res.status(429).json({

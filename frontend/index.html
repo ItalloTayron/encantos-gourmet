@@ -1040,6 +1040,7 @@
         }
 
         let cart = [];
+        let storeWhatsappNumber = '5564992696610';
         let currentFilter = 'all';
         let currentSearchQuery = '';
         let selectedProductForModal = null;
@@ -1235,6 +1236,16 @@
         }
 
         async function syncWithBackend() {
+            try {
+                const cfgRes = await fetch(`${API_BASE}/config`);
+                if (cfgRes.ok) {
+                    const cfg = await cfgRes.json();
+                    if (cfg && cfg.whatsapp_number) {
+                        storeWhatsappNumber = String(cfg.whatsapp_number).replace(/\D/g, '') || storeWhatsappNumber;
+                    }
+                }
+            } catch (e) {}
+
             try {
                 const res = await fetch(`${API_BASE}/products?all=true`);
                 if (res.ok) {
@@ -1835,31 +1846,24 @@
                 address = /^mesa/i.test(tableNum.trim()) ? tableNum.trim() : `Mesa ${tableNum.trim()}`;
             }
 
+            if (cart.length > 50) {
+                showToast('Limite Excedido', 'O pedido permite no máximo 50 linhas de itens diferentes na sacola.');
+                return;
+            }
+
             const payment = document.getElementById('payment-method').value;
 
             let subtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
             let deliveryFee = orderType === 'delivery' ? getNeighborhoodDeliveryFee(neighborhood) : 0.00;
             let total = subtotal + deliveryFee;
-            let orderCode = '#ENC-' + Math.floor(1000 + Math.random() * 9000);
-
-            const newOrder = {
-                id: orderCode,
-                client: name,
-                phone: phone,
-                type: orderType,
-                address: address,
-                items: [...cart],
-                total: total,
-                payment: payment,
-                status: 'Pedido Recebido',
-                date: 'Agora mesmo'
-            };
 
             isSubmittingOrder = true;
             const submitBtn = document.getElementById('checkout-submit-btn');
             if (submitBtn) submitBtn.disabled = true;
 
-            // Sincroniza também com o Backend Node.js/PostgreSQL se estiver ativo
+            let confirmedOrder = null;
+            let serverWhatsappUrl = '';
+
             try {
                 const res = await fetch(`${API_BASE}/orders`, {
                     method: 'POST',
@@ -1874,48 +1878,72 @@
                         items: cart.map(i => ({ id: i.id, name: i.name, price: i.price, quantity: i.qty, details: i.details || '' }))
                     })
                 });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data && data.order && data.order.id) {
-                        orderCode = '#ENC-' + String(data.order.id).padStart(4, '0');
-                        newOrder.id = orderCode;
-                        newOrder.rawId = data.order.id;
-                    }
+
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !data || !data.order || !data.order.id) {
+                    const errorMsg = (data && data.error) || 'Não foi possível registrar seu pedido no servidor. Verifique os itens da sacola.';
+                    showToast('Não foi possível finalizar', errorMsg);
+                    return;
                 }
-            } catch (e) {} finally {
+
+                confirmedOrder = data.order;
+                serverWhatsappUrl = data.whatsapp_url || '';
+            } catch (e) {
+                showToast('Servidor Indisponível', 'Não foi possível conectar ao servidor para registrar seu pedido. Tente novamente.');
+                return;
+            } finally {
                 isSubmittingOrder = false;
                 if (submitBtn) submitBtn.disabled = false;
             }
+
+            const orderCode = '#ENC-' + String(confirmedOrder.id).padStart(4, '0');
+            const confirmedTotal = Number(confirmedOrder.total_amount) || total;
+
+            const newOrder = {
+                id: orderCode,
+                rawId: confirmedOrder.id,
+                client: name,
+                phone: phone,
+                type: orderType,
+                address: address,
+                items: [...cart],
+                total: confirmedTotal,
+                payment: payment,
+                status: confirmedOrder.status || 'Pedido Recebido',
+                date: 'Agora mesmo'
+            };
 
             knownOrderIds.add(String(newOrder.id));
             orders.unshift(newOrder);
             localStorage.setItem('encantos_orders', JSON.stringify(orders));
             updateAdminBadge();
 
-            const typeLabel = orderType === 'delivery'
-                ? 'Entrega em Domicílio'
-                : orderType === 'retirada'
-                ? 'Retirada na Loja (Rua Jabaquara 530)'
-                : `Consumo no Local (${address})`;
+            let whatsappUrl = serverWhatsappUrl;
+            if (!whatsappUrl) {
+                const typeLabel = orderType === 'delivery'
+                    ? 'Entrega em Domicílio'
+                    : orderType === 'retirada'
+                    ? 'Retirada na Loja (Rua Jabaquara 530)'
+                    : `Consumo no Local (${address})`;
 
-            let msg = `*NOVO PEDIDO - ENCANTOS GOURMET*\n\n`;
-            msg += `*Pedido:* ${orderCode}\n`;
-            msg += `*Cliente:* ${name}\n`;
-            msg += `*Tel/WhatsApp:* ${phone}\n`;
-            msg += `*Atendimento:* ${typeLabel}\n`;
-            if (orderType === 'delivery') {
-                msg += `*Endereço:* ${address}\n`;
+                let msg = `*NOVO PEDIDO - ENCANTOS GOURMET*\n\n`;
+                msg += `*Pedido:* ${orderCode}\n`;
+                msg += `*Cliente:* ${name}\n`;
+                msg += `*Tel/WhatsApp:* ${phone}\n`;
+                msg += `*Atendimento:* ${typeLabel}\n`;
+                if (orderType === 'delivery') {
+                    msg += `*Endereço:* ${address}\n`;
+                }
+                msg += `*Pagamento:* ${payment}\n\n`;
+                msg += `*ITENS DO PEDIDO:*\n`;
+                cart.forEach(item => {
+                    msg += `• ${item.qty}x ${item.name} (${item.details || ''}) - R$ ${(item.price * item.qty).toFixed(2)}\n`;
+                });
+                msg += `\n*Total Geral:* R$ ${confirmedTotal.toFixed(2)}\n\n`;
+                msg += `Aguardando confirmação da confeitaria!`;
+
+                whatsappUrl = `https://wa.me/${storeWhatsappNumber}?text=${encodeURIComponent(msg)}`;
             }
-            msg += `*Pagamento:* ${payment}\n\n`;
-            msg += `*ITENS DO PEDIDO:*\n`;
-            cart.forEach(item => {
-                msg += `• ${item.qty}x ${item.name} (${item.details || ''}) - R$ ${(item.price * item.qty).toFixed(2)}\n`;
-            });
-            msg += `\n*Total Geral:* R$ ${total.toFixed(2)}\n\n`;
-            msg += `Aguardando confirmação da confeitaria!`;
-
-            const encodedMsg = encodeURIComponent(msg);
-            const whatsappUrl = `https://wa.me/5564992696610?text=${encodedMsg}`;
 
             cart = [];
             updateCartUI();
