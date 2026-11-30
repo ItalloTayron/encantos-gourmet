@@ -108,12 +108,12 @@ async function handleRequest(req, rawRes) {
     return;
   }
 
-  // Servir logo oficial estática (/logo.jpg)
-  if ((pathname === '/logo.jpg' || pathname === '/frontend/logo.jpg') && req.method === 'GET') {
-    const logoPath = path.join(frontendDir, 'logo.jpg');
+  // Servir logo oficial estática (/logo.png)
+  if ((pathname === '/logo.png' || pathname === '/frontend/logo.png') && req.method === 'GET') {
+    const logoPath = path.join(frontendDir, 'logo.png');
     if (fs.existsSync(logoPath)) {
       const logoBuf = fs.readFileSync(logoPath);
-      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Content-Type', 'image/png');
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.setHeader('Content-Length', logoBuf.length);
       return res.end(logoBuf);
