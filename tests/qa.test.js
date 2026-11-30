@@ -1298,4 +1298,68 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
       /Escrever Parabéns Ana/
     );
   });
+
+  test('Performance Full-Stack: rota leve GET /health (200) e endpoint consolidado GET /api/menu com stale-while-revalidate e invalidação imediata de cache', async () => {
+    // 1. Rota /health sem consulta ao banco
+    const healthRes = await request('GET', '/health');
+    assert.equal(healthRes.status, 200);
+    assert.equal(healthRes.json.status, 'ok');
+    assert.equal(typeof healthRes.json.uptime, 'number');
+
+    // 2. Endpoint consolidado /api/menu
+    const menuRes = await request('GET', '/api/menu');
+    assert.equal(menuRes.status, 200);
+    assert.match(menuRes.headers['cache-control'], /stale-while-revalidate=60/);
+    assert.equal(menuRes.json.config.store_name, 'Encantos Gourmet');
+    assert.equal(menuRes.json.categories.length, 5);
+    assert.ok(Array.isArray(menuRes.json.products));
+    assert.ok(menuRes.json.products.every((p) => p.available !== false));
+    assert.ok(Array.isArray(menuRes.json.cake_options.sizes));
+
+    // 3. Verifica invalidação imediata do cache em memória quando o lojista pausa um produto
+    const loginRes = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.88.1' }
+    });
+    const token = loginRes.json.token;
+
+    await request('PATCH', '/api/products/5/toggle', {
+      headers: { Authorization: `Bearer ${token}` },
+      body: { available: false }
+    });
+
+    try {
+      const menuAfterPause = await request('GET', '/api/menu');
+      assert.ok(
+        !menuAfterPause.json.products.some((p) => Number(p.id) === 5),
+        'O cache de /api/menu deve ser invalidado imediatamente quando um produto é pausado'
+      );
+    } finally {
+      await request('PATCH', '/api/products/5/toggle', {
+        headers: { Authorization: `Bearer ${token}` },
+        body: { available: true }
+      });
+    }
+  });
+
+  test('Performance Frontend: transformação WebP/Cloudinary (f_auto,q_auto,w_600), atributos loading="lazy", width/height e Skeleton inicial', () => {
+    const html = fs.readFileSync(FRONTEND_HTML_PATH, 'utf8');
+    assert.match(html, /animate-pulse/, 'O HTML inicial deve conter Skeleton Loading imediato');
+
+    const ui = createFrontendHarness();
+    const optimizedCloudinary = ui.sandbox.optimizeImageUrl(
+      'https://res.cloudinary.com/demo/image/upload/v1234/encantos-gourmet/bolo.jpg',
+      600
+    );
+    assert.equal(
+      optimizedCloudinary,
+      'https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_600/v1234/encantos-gourmet/bolo.jpg'
+    );
+
+    ui.sandbox.renderProducts(ui.sandbox.__state.products);
+    const gridHtml = ui.getEl('product-grid').innerHTML;
+    assert.match(gridHtml, /loading="lazy"/);
+    assert.match(gridHtml, /width="600" height="400"/);
+    assert.match(gridHtml, /decoding="async"/);
+  });
 });

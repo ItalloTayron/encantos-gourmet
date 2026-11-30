@@ -24,14 +24,24 @@ function getFrontendAssets(indexPath) {
 }
 
 function createResAdapter(res) {
+  let customCacheControl = false;
+  const origSetHeader = res.setHeader.bind(res);
+  res.setHeader = (name, value) => {
+    if (String(name).toLowerCase() === 'cache-control') {
+      customCacheControl = true;
+    }
+    return origSetHeader(name, value);
+  };
   res.statusCode = 200;
   res.status = (code) => {
     res.statusCode = code;
     return res;
   };
   res.json = (data) => {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    origSetHeader('Content-Type', 'application/json; charset=utf-8');
+    if (!customCacheControl) {
+      origSetHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    }
     res.end(JSON.stringify(data));
     return res;
   };
@@ -65,13 +75,10 @@ function parseJsonBody(req) {
 async function handleRequest(req, rawRes) {
   const res = createResAdapter(rawRes);
 
-  // CORS & No-Cache Headers
+  // CORS Headers
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
 
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;

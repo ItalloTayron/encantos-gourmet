@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS store_settings (
 -- Índices de Performance para Consultas Frequentes (Escalabilidade)
 CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_products_category_avail ON products (category_id, available);
+CREATE INDEX IF NOT EXISTS idx_products_avail_cat_id ON products (available, category_id ASC, id ASC);
 
 -- ============================================================================
 -- DADOS INICIAIS (SEED)

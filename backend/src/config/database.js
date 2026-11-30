@@ -30,6 +30,36 @@ let usePostgres = false;
 let localDbCache = null;
 let localDbMtimeMs = 0;
 
+// Cache em memória do catálogo público (invalidado imediatamente quando o lojista edita produtos/opções)
+const CATALOG_CACHE_TTL_MS = 30 * 1000;
+let catalogMemCache = {
+  categories: null,
+  publicProducts: null,
+  allProducts: null,
+  cakeOptions: null,
+  expiresAt: 0
+};
+
+function invalidateCatalogCache() {
+  catalogMemCache = {
+    categories: null,
+    publicProducts: null,
+    allProducts: null,
+    cakeOptions: null,
+    expiresAt: 0
+  };
+}
+
+function isCatalogCacheValid() {
+  return Date.now() < catalogMemCache.expiresAt;
+}
+
+function touchCatalogCache() {
+  if (!isCatalogCacheValid()) {
+    catalogMemCache.expiresAt = Date.now() + CATALOG_CACHE_TTL_MS;
+  }
+}
+
 function ensureLocalDb() {
   const dir = path.dirname(LOCAL_DB_PATH);
   if (!fs.existsSync(dir)) {
@@ -40,6 +70,7 @@ function ensureLocalDb() {
     fs.writeFileSync(LOCAL_DB_PATH, raw, 'utf8');
     localDbCache = JSON.parse(raw);
     localDbMtimeMs = fs.statSync(LOCAL_DB_PATH).mtimeMs;
+    invalidateCatalogCache();
   }
 }
 
@@ -52,12 +83,14 @@ function readLocalDb() {
   const raw = fs.readFileSync(LOCAL_DB_PATH, 'utf8');
   localDbCache = JSON.parse(raw);
   localDbMtimeMs = stat.mtimeMs;
+  invalidateCatalogCache();
   return localDbCache;
 }
 
 function writeLocalDb(data) {
   ensureLocalDb();
   localDbCache = data;
+  invalidateCatalogCache();
   fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(data), 'utf8');
   try {
     localDbMtimeMs = fs.statSync(LOCAL_DB_PATH).mtimeMs;
@@ -107,15 +140,33 @@ function getStorageMode() {
 }
 
 async function getCategories() {
+  if (!usePostgres) readLocalDb();
+  if (isCatalogCacheValid() && catalogMemCache.categories) {
+    return catalogMemCache.categories;
+  }
   if (usePostgres) {
-    const { rows } = await pool.query('SELECT * FROM categories ORDER BY id ASC');
+    const { rows } = await pool.query('SELECT id, name, slug FROM categories ORDER BY id ASC');
+    touchCatalogCache();
+    catalogMemCache.categories = rows;
     return rows;
   }
   const db = readLocalDb();
+  touchCatalogCache();
+  catalogMemCache.categories = db.categories;
   return db.categories;
 }
 
 async function getProducts({ includeUnavailable = false, categorySlug = null } = {}) {
+  if (!usePostgres) readLocalDb();
+  if (!categorySlug && isCatalogCacheValid()) {
+    if (!includeUnavailable && catalogMemCache.publicProducts) {
+      return catalogMemCache.publicProducts;
+    }
+    if (includeUnavailable && catalogMemCache.allProducts) {
+      return catalogMemCache.allProducts;
+    }
+  }
+
   if (usePostgres) {
     const params = [];
     const conditions = [];
@@ -139,21 +190,25 @@ async function getProducts({ includeUnavailable = false, categorySlug = null } =
         p.description,
         CAST(p.price AS FLOAT) AS price,
         p.image_url,
-        p.available,
-        p.created_at
+        p.available
       FROM products p
       LEFT JOIN categories c ON c.id = p.category_id
       ${whereClause}
       ORDER BY p.category_id ASC, p.id ASC
     `;
     const { rows } = await pool.query(query, params);
+    if (!categorySlug) {
+      touchCatalogCache();
+      if (includeUnavailable) catalogMemCache.allProducts = rows;
+      else catalogMemCache.publicProducts = rows;
+    }
     return rows;
   }
 
   const db = readLocalDb();
   const categoryMap = new Map(db.categories.map((c) => [c.id, c]));
 
-  return db.products
+  const result = db.products
     .filter((p) => {
       if (!includeUnavailable && !p.available) return false;
       if (categorySlug) {
@@ -165,15 +220,29 @@ async function getProducts({ includeUnavailable = false, categorySlug = null } =
     .map((p) => {
       const cat = categoryMap.get(Number(p.category_id));
       return {
-        ...p,
+        id: p.id,
+        category_id: p.category_id,
+        name: p.name,
+        description: p.description || '',
         price: Number(p.price),
+        image_url: p.image_url || '',
+        options: p.options || [],
+        available: p.available !== false,
         category_name: cat ? cat.name : 'Bolos & Tortas',
         category_slug: cat ? cat.slug : 'bolos'
       };
     });
+
+  if (!categorySlug) {
+    touchCatalogCache();
+    if (includeUnavailable) catalogMemCache.allProducts = result;
+    else catalogMemCache.publicProducts = result;
+  }
+  return result;
 }
 
 async function createProduct({ category_id, name, description, price, image_url, available = true, options = [] }) {
+  invalidateCatalogCache();
   if (usePostgres) {
     const { rows } = await pool.query(
       `INSERT INTO products (category_id, name, description, price, image_url, available)
@@ -203,6 +272,7 @@ async function createProduct({ category_id, name, description, price, image_url,
 }
 
 async function updateProduct(id, { category_id, name, description, price, image_url, available }) {
+  invalidateCatalogCache();
   const productId = Number(id);
   if (usePostgres) {
     const { rows } = await pool.query(
@@ -248,6 +318,7 @@ async function updateProduct(id, { category_id, name, description, price, image_
 }
 
 async function deleteProduct(id) {
+  invalidateCatalogCache();
   const productId = Number(id);
   if (usePostgres) {
     const { rowCount } = await pool.query('DELETE FROM products WHERE id = $1', [productId]);
@@ -345,20 +416,30 @@ async function updateOrderStatus(id, status) {
 }
 
 async function getCakeOptions() {
+  if (!usePostgres) readLocalDb();
+  if (isCatalogCacheValid() && catalogMemCache.cakeOptions) {
+    return catalogMemCache.cakeOptions;
+  }
   if (usePostgres) {
     try {
       const { rows } = await pool.query(`SELECT value FROM store_settings WHERE key = 'cake_options' LIMIT 1`);
       if (rows.length > 0 && rows[0].value) {
+        touchCatalogCache();
+        catalogMemCache.cakeOptions = rows[0].value;
         return rows[0].value;
       }
     } catch (e) {}
   }
   const db = readLocalDb();
-  return db.cake_options || INITIAL_DATA.cake_options;
+  const opts = db.cake_options || INITIAL_DATA.cake_options;
+  touchCatalogCache();
+  catalogMemCache.cakeOptions = opts;
+  return opts;
 }
 
 async function updateCakeOptions({ sizes, massas, recheios, updated_at }) {
   const current = await getCakeOptions();
+  invalidateCatalogCache();
   const nextOptions = {
     updated_at: Number(updated_at) || Date.now(),
     sizes: Array.isArray(sizes) ? sizes : current.sizes,

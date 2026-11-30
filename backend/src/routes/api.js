@@ -9,7 +9,39 @@ const { isAuthorizedAdmin, handleAdminLogin, handleAdminLogout } = require('../m
  * Retorna true se a rota foi processada ou false caso não pertença à API.
  */
 async function dispatchApiRoute(req, res, pathname) {
-  // 1. Configuração Pública da Loja
+  // 0. Health Check ultra-leve (sem acesso a banco ou disco) para evitar cold start na Render
+  if ((pathname === '/health' || pathname === '/api/health') && req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      status: 'ok',
+      uptime: Math.floor(process.uptime()),
+      timestamp: Date.now()
+    });
+    return true;
+  }
+
+  // 1. Endpoint Consolidado do Cardápio Público (elimina waterfall de 3 requisições na abertura)
+  if (pathname === '/api/menu' && req.method === 'GET') {
+    const [categories, products, cakeOptions] = await Promise.all([
+      db.getCategories(),
+      db.getProducts({ includeUnavailable: false }),
+      db.getCakeOptions()
+    ]);
+
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    res.json({
+      config: {
+        store_name: process.env.STORE_NAME || 'Encantos Gourmet',
+        whatsapp_number: process.env.WHATSAPP_NUMBER || '5564992696610'
+      },
+      categories,
+      products,
+      cake_options: cakeOptions
+    });
+    return true;
+  }
+
+  // 2. Configuração Pública da Loja
   if (pathname === '/api/config' && req.method === 'GET') {
     const cloudCfg = cloudinary.getCloudinaryConfig();
     res.json({
