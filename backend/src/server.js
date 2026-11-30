@@ -108,15 +108,16 @@ async function handleRequest(req, rawRes) {
     return;
   }
 
-  // Servir logo oficial estática (/logo.png)
-  if ((pathname === '/logo.png' || pathname === '/frontend/logo.png') && req.method === 'GET') {
-    const logoPath = path.join(frontendDir, 'logo.png');
-    if (fs.existsSync(logoPath)) {
-      const logoBuf = fs.readFileSync(logoPath);
+  // Servir logo e favicon oficiais estáticos (/logo.png e /favicon.png)
+  if ((pathname === '/logo.png' || pathname === '/frontend/logo.png' || pathname === '/favicon.png' || pathname === '/favicon.ico' || pathname === '/frontend/favicon.png') && req.method === 'GET') {
+    const fileName = pathname.includes('favicon') ? 'favicon.png' : 'logo.png';
+    const assetPath = path.join(frontendDir, fileName);
+    if (fs.existsSync(assetPath)) {
+      const assetBuf = fs.readFileSync(assetPath);
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.setHeader('Content-Length', logoBuf.length);
-      return res.end(logoBuf);
+      res.setHeader('Content-Length', assetBuf.length);
+      return res.end(assetBuf);
     }
   }
 
