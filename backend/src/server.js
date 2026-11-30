@@ -103,9 +103,21 @@ async function handleRequest(req, rawRes) {
     req.body = {};
   }
 
-  // Despacha rotas da API REST (/api/*)
+  // Despacha rotas da API REST (/api/* e /health)
   if (await dispatchApiRoute(req, res, pathname)) {
     return;
+  }
+
+  // Servir logo oficial estática (/logo.jpg)
+  if ((pathname === '/logo.jpg' || pathname === '/frontend/logo.jpg') && req.method === 'GET') {
+    const logoPath = path.join(frontendDir, 'logo.jpg');
+    if (fs.existsSync(logoPath)) {
+      const logoBuf = fs.readFileSync(logoPath);
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', logoBuf.length);
+      return res.end(logoBuf);
+    }
   }
 
   // Servir Frontend estático (index.html) com cache em memória e compressão Gzip
