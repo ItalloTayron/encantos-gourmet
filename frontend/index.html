@@ -1314,8 +1314,10 @@
                             applySyncedCakeOptions(menuData.cake_options);
                         }
                         // Se o lojista estiver autenticado, busca também os produtos pausados (?all=true)
-                        if (isAdminAuthenticated) {
-                            const allRes = await fetchWithTimeout(`${API_BASE}/products?all=true`, {}, 8000);
+                        if (isAdminAuthenticated && adminToken) {
+                            const allRes = await fetchWithTimeout(`${API_BASE}/products?all=true`, {
+                                headers: { 'Authorization': `Bearer ${adminToken}` }
+                            }, 8000);
                             if (allRes.ok) {
                                 applySyncedProducts(await allRes.json());
                             }
@@ -1329,7 +1331,9 @@
             try {
                 const [cfgRes, prodRes, cakeRes] = await Promise.all([
                     fetchWithTimeout(`${API_BASE}/config`, {}, 8000).catch(() => null),
-                    fetchWithTimeout(`${API_BASE}/products?all=true`, {}, 8000).catch(() => null),
+                    fetchWithTimeout(`${API_BASE}/products?all=true`, isAdminAuthenticated && adminToken ? {
+                        headers: { 'Authorization': `Bearer ${adminToken}` }
+                    } : {}, 8000).catch(() => null),
                     fetchWithTimeout(`${API_BASE}/cake-options`, {}, 8000).catch(() => null)
                 ]);
                 if (cfgRes && cfgRes.ok) {
@@ -1434,6 +1438,17 @@
                     adminToken = data.token;
                     sessionStorage.setItem('encantos_admin_auth', 'true');
                     sessionStorage.setItem('encantos_admin_token', adminToken);
+                    fetchWithTimeout(`${API_BASE}/products?all=true`, {
+                        headers: { 'Authorization': `Bearer ${adminToken}` }
+                    }, 8000)
+                        .then(r => (r.ok ? r.json() : null))
+                        .then(list => {
+                            if (Array.isArray(list)) {
+                                applySyncedProducts(list);
+                                if (typeof renderAdminProducts === 'function') renderAdminProducts();
+                            }
+                        })
+                        .catch(() => {});
                     if (typeof startOrdersAutoRefresh === 'function') {
                         startOrdersAutoRefresh();
                     }

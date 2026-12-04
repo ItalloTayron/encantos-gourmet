@@ -485,7 +485,12 @@ describe('3. Catálogo, Categorias e CRUD de Produtos (/api/categories e /api/pr
     const publicList = await request('GET', '/api/products');
     assert.ok(!publicList.json.some((p) => p.id === createdProductId));
 
-    const adminList = await request('GET', '/api/products?all=true');
+    const unauthAllList = await request('GET', '/api/products?all=true');
+    assert.ok(!unauthAllList.json.some((p) => p.id === createdProductId));
+
+    const adminList = await request('GET', '/api/products?all=true', {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
     assert.ok(adminList.json.some((p) => p.id === createdProductId));
 
     const delRes = await request('DELETE', `/api/products/${createdProductId}`, {
@@ -1375,5 +1380,107 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     assert.match(gridHtml, /loading="lazy"/);
     assert.match(gridHtml, /width="600" height="400"/);
     assert.match(gridHtml, /decoding="async"/);
+  });
+
+  test('Auditoria /seguranca-app-ia: bloqueia manipulação de preço/ID/frete (#4), spoofing de X-Forwarded-For (#10), image_url maliciosa e headers anti-Clickjacking (#12) e RLS em schema.sql (#14)', async () => {
+    // 1. [#4] Rejeita item com ID inventado fora do catálogo (400)
+    const fakeIdOrder = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Atacante Fake ID',
+        customer_phone: '(64) 99269-6610',
+        delivery_type: 'pickup',
+        payment_method: 'Pix',
+        items: [{ id: 'item-inexistente-999', name: 'Mini Buffet Barraquinhas', price: 1, quantity: 1 }]
+      }
+    });
+    assert.equal(fakeIdOrder.status, 400);
+
+    // 2. [#4] Impede disfarçar produto caro como custom-cake com vírgula no peso ("4,0 quilos") pagando R$ 95
+    const disguisedLargeCake = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Atacante Vírgula 4kg',
+        customer_phone: '(64) 99269-6610',
+        delivery_type: 'pickup',
+        payment_method: 'Pix',
+        items: [
+          {
+            id: 'custom-cake',
+            name: 'Mini Buffet Barraquinhas em Casa',
+            details: 'Tamanho: 4,0 quilos | Massa: Chocolate',
+            price: 95,
+            quantity: 1
+          }
+        ]
+      }
+    });
+    assert.equal(disguisedLargeCake.status, 201);
+    assert.equal(disguisedLargeCake.json.order.items[0].name, 'Bolo Personalizado Exclusivo');
+    assert.equal(disguisedLargeCake.json.order.total_amount, 230);
+
+    // 3. [#4] Impede pagar frete de R$ 5 omitindo o nome do bairro (cobra tarifa Outros Bairros R$ 8)
+    const omittedNeighborhood = await request('POST', '/api/orders', {
+      body: {
+        customer_name: 'Atacante Frete',
+        customer_phone: '(64) 99269-6610',
+        delivery_type: 'delivery',
+        address: 'Av. Distante, Quadra 99 Lote 12',
+        payment_method: 'Pix',
+        items: [{ id: 10, quantity: 1 }] // Refrigerante R$ 6,50 + Frete R$ 8,00 = R$ 14,50
+      }
+    });
+    assert.equal(omittedNeighborhood.status, 201);
+    assert.equal(omittedNeighborhood.json.order.total_amount, 14.5);
+
+    // 4. [#10] Impede burlar o Rate Limit de login falsificando o primeiro IP de X-Forwarded-For
+    const realAttackerIp = '203.0.113.250';
+    for (let i = 1; i <= 10; i++) {
+      const attempt = await request('POST', '/api/admin/login', {
+        body: { username: 'qa_admin', password: 'wrong' },
+        headers: { 'x-forwarded-for': `1.2.3.${i}, ${realAttackerIp}` }
+      });
+      assert.equal(attempt.status, 401);
+    }
+    const spoofAttempt11 = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': `9.9.9.9, ${realAttackerIp}` }
+    });
+    assert.equal(spoofAttempt11.status, 429, 'Falsificar o primeiro IP de X-Forwarded-For não deve burlar o rate limit');
+
+    // 5. [#12] Rejeita image_url com javascript: ou data:image/svg+xml e envia cabeçalhos X-Frame-Options e CSP
+    const loginRes = await request('POST', '/api/admin/login', {
+      body: { username: 'qa_admin', password: 'qa_secret_2026' },
+      headers: { 'x-forwarded-for': '10.0.77.1' }
+    });
+    const token = loginRes.json.token;
+
+    const jsImgRes = await request('POST', '/api/products', {
+      headers: { Authorization: `Bearer ${token}` },
+      body: { category_id: 1, name: 'Teste XSS URL', price: 25, image_url: 'javascript:alert(1)' }
+    });
+    assert.equal(jsImgRes.status, 400);
+
+    const svgImgRes = await request('POST', '/api/products', {
+      headers: { Authorization: `Bearer ${token}` },
+      body: { category_id: 1, name: 'Teste SVG XSS', price: 25, image_url: 'data:image/svg+xml;base64,PHN2Zz4=' }
+    });
+    assert.equal(svgImgRes.status, 400);
+
+    const rootRes = await request('GET', '/');
+    assert.equal(rootRes.headers['x-frame-options'], 'DENY');
+    assert.equal(rootRes.headers['x-content-type-options'], 'nosniff');
+    assert.match(rootRes.headers['content-security-policy'], /frame-ancestors 'none'/);
+
+    const evilCors = await request('GET', '/api/menu', {
+      headers: { Origin: 'https://atacante-externo.evil.com' }
+    });
+    assert.notEqual(evilCors.headers['access-control-allow-origin'], '*');
+    assert.notEqual(evilCors.headers['access-control-allow-origin'], 'https://atacante-externo.evil.com');
+
+    // 6. [#14] Verifica ENABLE ROW LEVEL SECURITY nas 4 tabelas em backend/schema.sql
+    const sql = fs.readFileSync(SCHEMA_SQL_PATH, 'utf8');
+    assert.match(sql, /ALTER TABLE categories ENABLE ROW LEVEL SECURITY/i);
+    assert.match(sql, /ALTER TABLE products ENABLE ROW LEVEL SECURITY/i);
+    assert.match(sql, /ALTER TABLE orders ENABLE ROW LEVEL SECURITY/i);
+    assert.match(sql, /ALTER TABLE store_settings ENABLE ROW LEVEL SECURITY/i);
   });
 });

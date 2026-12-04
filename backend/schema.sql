@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS store_settings (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Segurança Row Level Security (RLS) para bloquear exposição na Data API pública do Supabase
+-- (O backend Node conecta via role administrativa em DATABASE_URL, que continua operando normalmente)
+ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE store_settings ENABLE ROW LEVEL SECURITY;
+
 -- Índices de Performance para Consultas Frequentes (Escalabilidade)
 CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_products_category_avail ON products (category_id, available);

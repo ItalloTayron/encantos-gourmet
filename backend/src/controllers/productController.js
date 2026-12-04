@@ -1,9 +1,26 @@
 const db = require('../config/database');
 const cloudinary = require('../config/cloudinary');
+const { isAuthorizedAdmin } = require('../middlewares/adminAuth');
+
+function isAllowedImageUrl(raw) {
+  if (!raw) return true;
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(raw)) {
+    return true;
+  }
+  if (/^https?:\/\/[^\s"'<>]{3,2000}$/i.test(raw)) {
+    return true;
+  }
+  return false;
+}
 
 async function resolveProductImageUrl(rawImageUrl) {
   const trimmed = rawImageUrl ? String(rawImageUrl).trim() : '';
   if (!trimmed) return '';
+  if (!isAllowedImageUrl(trimmed)) {
+    const err = new Error('INVALID_IMAGE_URL');
+    err.statusCode = 400;
+    throw err;
+  }
   if (trimmed.startsWith('data:image/') && cloudinary.getCloudinaryConfig().isConfigured) {
     const uploaded = await cloudinary.uploadToCloudinary(trimmed);
     return uploaded.url;
@@ -55,7 +72,8 @@ exports.listCategories = async (req, res) => {
 
 exports.listProducts = async (req, res) => {
   try {
-    const includeUnavailable = req.query.all === 'true';
+    // Apenas o lojista autenticado pode listar produtos pausados/esgotados (?all=true)
+    const includeUnavailable = req.query.all === 'true' && isAuthorizedAdmin(req);
     const categorySlug = req.query.category || null;
     const hasPagination = req.query.limit !== undefined || req.query.offset !== undefined;
 
@@ -111,6 +129,11 @@ exports.createProduct = async (req, res) => {
 
     res.status(201).json(created);
   } catch (error) {
+    if (error && error.message === 'INVALID_IMAGE_URL') {
+      return res.status(400).json({
+        error: 'URL de imagem inválida. Use apenas links HTTPS/HTTP ou envie foto JPG, PNG ou WEBP.'
+      });
+    }
     console.error('Erro ao criar produto:', error);
     res.status(500).json({ error: 'Erro ao cadastrar produto.' });
   }
@@ -149,6 +172,11 @@ exports.updateProduct = async (req, res) => {
 
     res.json(updated);
   } catch (error) {
+    if (error && error.message === 'INVALID_IMAGE_URL') {
+      return res.status(400).json({
+        error: 'URL de imagem inválida. Use apenas links HTTPS/HTTP ou envie foto JPG, PNG ou WEBP.'
+      });
+    }
     console.error('Erro ao atualizar produto:', error);
     res.status(500).json({ error: 'Erro ao atualizar produto.' });
   }

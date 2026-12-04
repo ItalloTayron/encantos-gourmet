@@ -203,12 +203,49 @@ function sendStaticAsset(req, res, filePath, { isHtmlShell = false } = {}) {
   return res.end(asset.raw);
 }
 
+function resolveAllowedCorsOrigin(req) {
+  const origin = req.headers['origin'];
+  const envOrigins = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (!origin) {
+    return envOrigins.length > 0 ? envOrigins[0] : '*';
+  }
+
+  const defaultAllowed = [
+    'https://encantos-gourmet-frontend.vercel.app',
+    'https://encantos-gourmet-api.onrender.com'
+  ];
+  const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+  const allowedSet = new Set([...defaultAllowed, ...envOrigins]);
+
+  if (isLocalOrigin || allowedSet.has(origin) || /\.vercel\.app$/i.test(origin)) {
+    return origin;
+  }
+  return envOrigins[0] || 'https://encantos-gourmet-frontend.vercel.app';
+}
+
 async function handleRequest(req, rawRes) {
   const startHr = process.hrtime.bigint();
   const res = createResAdapter(req, rawRes, startHr);
 
-  // CORS Headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Cabeçalhos de Segurança HTTP (anti-Clickjacking, anti-MIME sniffing e CSP)
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://encantos-gourmet-api.onrender.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://encantos-gourmet-api.onrender.com; font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https://encantos-gourmet-api.onrender.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+  );
+
+  // CORS Headers com validação de origem
+  const allowedOrigin = resolveAllowedCorsOrigin(req);
+  res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+  if (allowedOrigin !== '*') {
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, If-None-Match');
   res.setHeader('Access-Control-Expose-Headers', 'Server-Timing, ETag, X-Limit, X-Offset, X-Has-More');

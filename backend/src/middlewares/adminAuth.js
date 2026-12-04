@@ -25,10 +25,14 @@ function readEnvOrSecret(key) {
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 horas
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutos
 const MAX_LOGIN_ATTEMPTS = 10;
+const GLOBAL_LOCK_WINDOW_MS = 5 * 60 * 1000; // 5 minutos
+const MAX_GLOBAL_FAILED_LOGINS = 50;
 
 const revokedAdminTokens = new Map(); // token -> expiresAt
 const loginAttempts = new Map(); // ip -> { count, resetAt }
+let globalFailedLogins = { count: 0, resetAt: 0 };
 const UNCONFIGURED_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+const RUNTIME_HMAC_SALT = crypto.randomBytes(32).toString('hex');
 
 // Limpeza periódica de tokens revogados e rate-limits expirados (evita vazamento de memória)
 setInterval(() => {
@@ -47,14 +51,40 @@ function safeCompare(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function isTrustedProxyAddress(addr) {
+  if (!addr) return Boolean(process.env.RENDER);
+  const clean = String(addr).replace(/^::ffff:/i, '').trim();
+  if (clean === '127.0.0.1' || clean === '::1') return true;
+  if (/^10\./.test(clean) || /^192\.168\./.test(clean) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(clean)) {
+    return true;
+  }
+  return Boolean(process.env.RENDER);
+}
+
+/**
+ * Extrai o IP real do cliente evitando spoofing do primeiro valor de X-Forwarded-For.
+ * Em proxies reversos confiáveis (Render / loopback), o proxy anexa o IP real ao FINAL da lista.
+ */
 function getClientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (forwarded) return String(forwarded).split(',')[0].trim();
-  return req.socket?.remoteAddress || 'unknown';
+  const socketIp = req.socket?.remoteAddress || '';
+  const forwarded = req.headers?.['x-forwarded-for'];
+  if (forwarded && isTrustedProxyAddress(socketIp)) {
+    const parts = String(forwarded)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length > 0) {
+      return parts[parts.length - 1];
+    }
+  }
+  return socketIp || 'unknown';
 }
 
 function isRateLimited(ip) {
   const now = Date.now();
+  if (now <= globalFailedLogins.resetAt && globalFailedLogins.count >= MAX_GLOBAL_FAILED_LOGINS) {
+    return true;
+  }
   const entry = loginAttempts.get(ip);
   if (!entry || now > entry.resetAt) {
     loginAttempts.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
@@ -77,14 +107,16 @@ function areAdminCredentialsConfigured() {
 }
 
 function getHmacSecret() {
-  if (process.env.SESSION_SECRET && String(process.env.SESSION_SECRET).trim()) {
-    return String(process.env.SESSION_SECRET).trim();
+  const configuredSecret = readEnvOrSecret('SESSION_SECRET');
+  if (configuredSecret) {
+    return configuredSecret;
   }
   if (!areAdminCredentialsConfigured()) {
     return UNCONFIGURED_FALLBACK_SECRET;
   }
   const creds = getAdminCredentials();
-  return `encantos-hmac-v2:${creds.user}:${creds.pass}`;
+  // Inclui salt CSPRNG de 256 bits para impedir força bruta offline da senha a partir do token
+  return `encantos-hmac-v2:${RUNTIME_HMAC_SALT}:${creds.user}:${creds.pass}`;
 }
 
 /**
@@ -168,6 +200,13 @@ function handleAdminLogin(req, res) {
     });
   }
 
+  const now = Date.now();
+  if (now > globalFailedLogins.resetAt) {
+    globalFailedLogins = { count: 1, resetAt: now + GLOBAL_LOCK_WINDOW_MS };
+  } else {
+    globalFailedLogins.count += 1;
+  }
+
   return res.status(401).json({
     authenticated: false,
     error: 'Usuário ou senha incorretos. Acesso restrito ao lojista.'
@@ -188,5 +227,6 @@ module.exports = {
   handleAdminLogin,
   handleAdminLogout,
   issueAdminToken,
-  verifyAdminToken
+  verifyAdminToken,
+  getClientIp
 };

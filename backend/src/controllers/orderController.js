@@ -1,8 +1,30 @@
 const db = require('../config/database');
+const { getClientIp } = require('../middlewares/adminAuth');
 
 const STORE_ADDRESS = 'Rua Jabaquara 530, Centro - São Luís de Montes Belos - GO';
 const ALLOWED_ORDER_STATUSES = ['Pedido Recebido', 'Em Produção', 'Saiu para Entrega', 'Concluído'];
+const ORDER_RATE_WINDOW_MS = 10 * 60 * 1000; // 10 minutos
+const MAX_ORDERS_PER_IP = Number(process.env.MAX_ORDERS_PER_WINDOW) || 25;
+const orderRateMap = new Map(); // ip -> { count, resetAt }
 const sseClients = new Set();
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, entry] of orderRateMap.entries()) {
+    if (now > entry.resetAt) orderRateMap.delete(ip);
+  }
+}, ORDER_RATE_WINDOW_MS).unref();
+
+function isOrderRateLimited(ip) {
+  const now = Date.now();
+  const entry = orderRateMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    orderRateMap.set(ip, { count: 1, resetAt: now + ORDER_RATE_WINDOW_MS });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > MAX_ORDERS_PER_IP;
+}
 
 function broadcastOrderEvent(eventType, order) {
   const payload = JSON.stringify({
@@ -138,7 +160,7 @@ function resolveDeliveryLocation({ delivery_type, address, table_number }) {
   return { error: 'Modalidade inválida. Use "delivery", "pickup" ou "table".' };
 }
 
-function resolveOrderItemPrice({ item, dbProd, rawDetails, configuredSizes, minCustomCakePrice }) {
+function resolveOrderItemPrice({ item, dbProd, rawDetails, allSizes, availableSizes, minCustomCakePrice }) {
   if (dbProd) {
     let unitPrice = Number(dbProd.price);
     if (rawDetails && Array.isArray(dbProd.options)) {
@@ -154,31 +176,61 @@ function resolveOrderItemPrice({ item, dbProd, rawDetails, configuredSizes, minC
         }
       }
     }
-    return unitPrice;
+    return { unitPrice };
   }
 
-  const matchedSize = configuredSizes.find((s) => s.name && rawDetails.includes(s.name));
+  // Bloqueia tamanhos marcados como esgotados pelo lojista
+  const pausedSize = allSizes.find((s) => s.available === false && s.name && rawDetails.includes(s.name));
+  if (pausedSize) {
+    return { error: `O tamanho "${pausedSize.name}" está esgotado/indisponível no momento.` };
+  }
+
+  const matchedSize = availableSizes.find((s) => s.name && rawDetails.includes(s.name));
   if (matchedSize && Number(matchedSize.price) > 0) {
-    return Number(matchedSize.price);
+    return { unitPrice: Number(matchedSize.price) };
   }
-  if (/4\.0\s*kg/i.test(rawDetails) || /4\s*kg/i.test(String(item.name || ''))) {
-    return 230.0;
+
+  const combinedText = `${rawDetails} ${String(item.name || '')}`;
+  const largeSizePrice =
+    Number((availableSizes.find((s) => /4[.,]?0?\s*kg|grande/i.test(s.name)) || {}).price) || 230.0;
+  const mediumSizePrice =
+    Number((availableSizes.find((s) => /2[.,]5\s*kg|m[eé]dio/i.test(s.name)) || {}).price) || 150.0;
+
+  if (/4(?:[.,]0)?\s*(?:kg|quilo)|grande|andar/i.test(combinedText)) {
+    return { unitPrice: largeSizePrice };
   }
-  if (/2\.5\s*kg/i.test(rawDetails) || /2\.5\s*kg/i.test(String(item.name || ''))) {
-    return 150.0;
+  if (/2[.,]5\s*(?:kg|quilo)|m[eé]dio/i.test(combinedText)) {
+    return { unitPrice: mediumSizePrice };
   }
-  return Math.max(minCustomCakePrice, Number(item.price) || minCustomCakePrice);
+  if (/1[.,]5\s*(?:kg|quilo)|pequeno|\bP\s*\(/i.test(combinedText)) {
+    return { unitPrice: minCustomCakePrice };
+  }
+
+  // Se o cliente enviou explicitamente "Tamanho: ..." mas não corresponde a nenhum tamanho válido
+  if (/tamanho\s*:/i.test(rawDetails)) {
+    return { error: 'Tamanho de bolo personalizado inválido ou indisponível no cardápio.' };
+  }
+
+  return { unitPrice: Math.max(minCustomCakePrice, Number(item.price) || minCustomCakePrice) };
 }
 
 function calculateDeliveryFee(deliveryType, resolvedAddress) {
   if (deliveryType !== 'delivery') return 0.0;
-  if (/Setor Sul|Outros Bairros/i.test(resolvedAddress)) return 8.0;
   if (/Bairro Aeroporto|Vila Aurora/i.test(resolvedAddress)) return 7.0;
-  return 5.0;
+  if (/\bCentro\b|St\.\s*Central|Setor Central/i.test(resolvedAddress)) return 5.0;
+  // Qualquer outro bairro (Setor Sul, Outros Bairros ou bairro omitido manualmente) cobra a tarifa de Outros Bairros (R$ 8,00)
+  return 8.0;
 }
 
 exports.createOrder = async (req, res) => {
   try {
+    const clientIp = getClientIp(req);
+    if (isOrderRateLimited(clientIp)) {
+      return res.status(429).json({
+        error: 'Muitos pedidos enviados em sequência. Aguarde alguns minutos antes de tentar novamente.'
+      });
+    }
+
     const {
       customer_name,
       customer_phone,
@@ -186,13 +238,29 @@ exports.createOrder = async (req, res) => {
       address,
       table_number,
       payment_method,
-      items,
-      whatsapp_number
+      items
     } = req.body;
 
     if (!customer_name || !customer_phone || !delivery_type || !payment_method) {
       return res.status(400).json({
         error: 'Preencha nome, telefone, modalidade de atendimento e forma de pagamento.'
+      });
+    }
+
+    const cleanCustomerName = String(customer_name).trim();
+    const cleanCustomerPhone = String(customer_phone).trim();
+    const cleanPaymentMethod = String(payment_method).trim();
+
+    if (
+      cleanCustomerName.length < 2 ||
+      cleanCustomerName.length > 120 ||
+      cleanCustomerPhone.length < 8 ||
+      cleanCustomerPhone.length > 30 ||
+      cleanPaymentMethod.length > 50 ||
+      (address && String(address).length > 300)
+    ) {
+      return res.status(400).json({
+        error: 'Dados de identificação ou endereço excedem o tamanho permitido ou são inválidos.'
       });
     }
 
@@ -221,7 +289,13 @@ exports.createOrder = async (req, res) => {
     const catalogById = new Map(catalog.map((p) => [Number(p.id), p]));
 
     for (const item of items) {
+      const isCustomCake = String(item.id) === 'custom-cake';
       const dbProd = catalogById.get(Number(item.id));
+      if (!dbProd && !isCustomCake) {
+        return res.status(400).json({
+          error: 'Um ou mais itens enviados não pertencem ao cardápio oficial.'
+        });
+      }
       if (dbProd && dbProd.available === false) {
         return res.status(400).json({
           error: `O produto "${dbProd.name}" está esgotado/indisponível no momento. Remova-o da sacola para finalizar o pedido.`
@@ -229,43 +303,54 @@ exports.createOrder = async (req, res) => {
       }
     }
 
-    const configuredSizes = Array.isArray(cakeOpts?.sizes) ? cakeOpts.sizes : [];
+    const allSizes = Array.isArray(cakeOpts?.sizes) ? cakeOpts.sizes : [];
+    const availableSizes = allSizes.filter((s) => s.available !== false);
+    if (items.some((it) => String(it.id) === 'custom-cake') && availableSizes.length === 0) {
+      return res.status(400).json({
+        error: 'O personalizador de bolos está temporariamente indisponível no momento.'
+      });
+    }
     const minCustomCakePrice =
-      configuredSizes.length > 0
-        ? Math.max(1, Math.min(...configuredSizes.map((s) => Number(s.price) || 95)))
+      availableSizes.length > 0
+        ? Math.max(1, Math.min(...availableSizes.map((s) => Number(s.price) || 95)))
         : 95.0;
 
-    const sanitizedItems = items.map((item) => {
+    const sanitizedItems = [];
+    for (const item of items) {
       const dbProd = catalogById.get(Number(item.id));
       const rawDetails = item.details ? String(item.details).trim().slice(0, 300) : '';
-      const unitPrice = resolveOrderItemPrice({
+      const priceRes = resolveOrderItemPrice({
         item,
         dbProd,
         rawDetails,
-        configuredSizes,
+        allSizes,
+        availableSizes,
         minCustomCakePrice
       });
+      if (priceRes.error) {
+        return res.status(400).json({ error: priceRes.error });
+      }
       const qty = Math.min(999, Math.max(1, Math.floor(Number(item.quantity) || 1)));
 
-      return {
-        id: dbProd ? dbProd.id : String(item.id || 'custom').slice(0, 40),
-        name: String(dbProd ? dbProd.name : item.name || 'Item').trim().slice(0, 140),
-        price: unitPrice,
+      sanitizedItems.push({
+        id: dbProd ? dbProd.id : 'custom-cake',
+        name: dbProd ? String(dbProd.name).trim().slice(0, 140) : 'Bolo Personalizado Exclusivo',
+        price: priceRes.unitPrice,
         quantity: qty,
         details: rawDetails
-      };
-    });
+      });
+    }
 
     const deliveryFee = calculateDeliveryFee(delivery_type, resolvedAddress);
     const calculatedTotal =
       sanitizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0) + deliveryFee;
 
     const savedOrder = await db.createOrder({
-      customer_name: String(customer_name).trim(),
-      customer_phone: String(customer_phone).trim(),
+      customer_name: cleanCustomerName,
+      customer_phone: cleanCustomerPhone,
       delivery_type,
       address: resolvedAddress,
-      payment_method: String(payment_method).trim(),
+      payment_method: cleanPaymentMethod,
       total_amount: Number(calculatedTotal.toFixed(2)),
       items: sanitizedItems
     });
