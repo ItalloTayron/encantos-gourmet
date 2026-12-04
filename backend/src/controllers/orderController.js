@@ -214,7 +214,10 @@ exports.createOrder = async (req, res) => {
     }
     const { resolvedAddress } = locationResult;
 
-    const catalog = await db.getProducts({ includeUnavailable: true });
+    const [catalog, cakeOpts] = await Promise.all([
+      db.getProducts({ includeUnavailable: true }),
+      db.getCakeOptions()
+    ]);
     const catalogById = new Map(catalog.map((p) => [Number(p.id), p]));
 
     for (const item of items) {
@@ -226,7 +229,6 @@ exports.createOrder = async (req, res) => {
       }
     }
 
-    const cakeOpts = await db.getCakeOptions();
     const configuredSizes = Array.isArray(cakeOpts?.sizes) ? cakeOpts.sizes : [];
     const minCustomCakePrice =
       configuredSizes.length > 0
@@ -284,8 +286,14 @@ exports.createOrder = async (req, res) => {
 
 exports.listOrders = async (req, res) => {
   try {
-    const orders = await db.getOrders();
-    res.json(orders);
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query?.limit) || 100)));
+    const offset = Math.max(0, Math.floor(Number(req.query?.offset) || 0));
+    const rows = await db.getOrders({ limit: limit + 1, offset });
+    const hasMore = rows.length > limit;
+    res.setHeader('X-Limit', String(limit));
+    res.setHeader('X-Offset', String(offset));
+    res.setHeader('X-Has-More', hasMore ? 'true' : 'false');
+    res.json(rows.slice(0, limit));
   } catch (error) {
     console.error('Erro ao listar pedidos:', error);
     res.status(500).json({ error: 'Erro ao carregar histórico de pedidos.' });

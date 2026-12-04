@@ -204,6 +204,20 @@ function createFrontendHarness({ searchParams = '' } = {}) {
       }
     },
     document: {
+      head: {
+        appendChild: (el) => {
+          if (el && el.tagName === 'SCRIPT' && el.src) {
+            const cleanSrc = String(el.src).split('?')[0].replace(/^https?:\/\/[^/]+\//, '');
+            const scriptFile = path.join(ROOT_DIR, 'frontend', cleanSrc);
+            if (fs.existsSync(scriptFile)) {
+              vm.runInContext(fs.readFileSync(scriptFile, 'utf8'), sandbox);
+              if (typeof el.onload === 'function') el.onload();
+              return;
+            }
+          }
+          if (el && typeof el.onerror === 'function') el.onerror();
+        }
+      },
       getElementById: (id) => getEl(id),
       createElement: (tag) => ({
         tagName: tag.toUpperCase(),

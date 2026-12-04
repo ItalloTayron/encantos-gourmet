@@ -156,9 +156,16 @@ async function getCategories() {
   return db.categories;
 }
 
-async function getProducts({ includeUnavailable = false, categorySlug = null } = {}) {
+async function getProducts({ includeUnavailable = false, categorySlug = null, limit = null, offset = 0 } = {}) {
   if (!usePostgres) readLocalDb();
-  if (!categorySlug && isCatalogCacheValid()) {
+  const parsedLimit =
+    limit !== null && limit !== undefined && limit !== ''
+      ? Math.min(200, Math.max(1, Math.floor(Number(limit) || 50)))
+      : null;
+  const parsedOffset = Math.max(0, Math.floor(Number(offset) || 0));
+  const isDefaultUnpaginated = !categorySlug && parsedLimit === null && parsedOffset === 0;
+
+  if (isDefaultUnpaginated && isCatalogCacheValid()) {
     if (!includeUnavailable && catalogMemCache.publicProducts) {
       return catalogMemCache.publicProducts;
     }
@@ -180,6 +187,16 @@ async function getProducts({ includeUnavailable = false, categorySlug = null } =
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    let paginationClause = '';
+    if (parsedLimit !== null) {
+      params.push(parsedLimit);
+      paginationClause += ` LIMIT $${params.length}`;
+    }
+    if (parsedOffset > 0) {
+      params.push(parsedOffset);
+      paginationClause += ` OFFSET $${params.length}`;
+    }
+
     const query = `
       SELECT
         p.id,
@@ -194,10 +211,10 @@ async function getProducts({ includeUnavailable = false, categorySlug = null } =
       FROM products p
       LEFT JOIN categories c ON c.id = p.category_id
       ${whereClause}
-      ORDER BY p.category_id ASC, p.id ASC
+      ORDER BY p.category_id ASC, p.id ASC${paginationClause}
     `;
     const { rows } = await pool.query(query, params);
-    if (!categorySlug) {
+    if (isDefaultUnpaginated) {
       touchCatalogCache();
       if (includeUnavailable) catalogMemCache.allProducts = rows;
       else catalogMemCache.publicProducts = rows;
@@ -233,10 +250,14 @@ async function getProducts({ includeUnavailable = false, categorySlug = null } =
       };
     });
 
-  if (!categorySlug) {
+  if (isDefaultUnpaginated) {
     touchCatalogCache();
     if (includeUnavailable) catalogMemCache.allProducts = result;
     else catalogMemCache.publicProducts = result;
+  }
+
+  if (parsedLimit !== null || parsedOffset > 0) {
+    return result.slice(parsedOffset, parsedLimit !== null ? parsedOffset + parsedLimit : undefined);
   }
   return result;
 }
@@ -379,19 +400,23 @@ async function createOrder({
   return newOrder;
 }
 
-async function getOrders() {
+async function getOrders({ limit = 100, offset = 0 } = {}) {
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(Number(limit) || 100)));
+  const safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+
   if (usePostgres) {
     const { rows } = await pool.query(
       `SELECT id, customer_name, customer_phone, delivery_type, address, payment_method, CAST(total_amount AS FLOAT) AS total_amount, COALESCE(status, 'Pedido Recebido') AS status, items, created_at
        FROM orders
        ORDER BY created_at DESC
-       LIMIT 100`
+       LIMIT $1 OFFSET $2`,
+      [safeLimit, safeOffset]
     );
     return rows;
   }
 
   const db = readLocalDb();
-  return db.orders.slice(0, 100);
+  return db.orders.slice(safeOffset, safeOffset + safeLimit);
 }
 
 async function updateOrderStatus(id, status) {

@@ -57,6 +57,19 @@ exports.listProducts = async (req, res) => {
   try {
     const includeUnavailable = req.query.all === 'true';
     const categorySlug = req.query.category || null;
+    const hasPagination = req.query.limit !== undefined || req.query.offset !== undefined;
+
+    if (hasPagination) {
+      const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit) || 50)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const rows = await db.getProducts({ includeUnavailable, categorySlug, limit: limit + 1, offset });
+      const hasMore = rows.length > limit;
+      res.setHeader('X-Limit', String(limit));
+      res.setHeader('X-Offset', String(offset));
+      res.setHeader('X-Has-More', hasMore ? 'true' : 'false');
+      return res.json(rows.slice(0, limit));
+    }
+
     const products = await db.getProducts({ includeUnavailable, categorySlug });
     res.json(products);
   } catch (error) {

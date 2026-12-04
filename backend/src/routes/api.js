@@ -4,6 +4,38 @@ const productController = require('../controllers/productController');
 const orderController = require('../controllers/orderController');
 const { isAuthorizedAdmin, handleAdminLogin, handleAdminLogout } = require('../middlewares/adminAuth');
 
+// Buffer circular leve de métricas RUM (Real User Monitoring - Core Web Vitals)
+const MAX_RUM_SAMPLES = 100;
+const rumSamples = [];
+
+function recordRumVital(entry) {
+  if (!entry || typeof entry !== 'object') return;
+  const name = String(entry.name || '').toUpperCase();
+  const val = Number(entry.value);
+  if (!['LCP', 'CLS', 'INP', 'FCP', 'TTFB'].includes(name) || !Number.isFinite(val) || val < 0) return;
+  if (rumSamples.length >= MAX_RUM_SAMPLES) rumSamples.shift();
+  rumSamples.push({
+    name,
+    value: Number(val.toFixed(3)),
+    ts: Date.now()
+  });
+}
+
+function summarizeRumVitals() {
+  const byMetric = {};
+  for (const s of rumSamples) {
+    if (!byMetric[s.name]) byMetric[s.name] = [];
+    byMetric[s.name].push(s.value);
+  }
+  const summary = {};
+  for (const [metric, values] of Object.entries(byMetric)) {
+    const sorted = [...values].sort((a, b) => a - b);
+    const p75 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))];
+    summary[metric] = { count: sorted.length, p75 };
+  }
+  return summary;
+}
+
 /**
  * Roteador central da API REST (/api/*).
  * Retorna true se a rota foi processada ou false caso não pertença à API.
@@ -15,8 +47,20 @@ async function dispatchApiRoute(req, res, pathname) {
     res.json({
       status: 'ok',
       uptime: Math.floor(process.uptime()),
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      rum: summarizeRumVitals()
     });
+    return true;
+  }
+
+  // 0b. Coleta assíncrona de Core Web Vitals (RUM — Real User Monitoring)
+  if (pathname === '/api/vitals' && req.method === 'POST') {
+    const metrics = Array.isArray(req.body?.metrics) ? req.body.metrics : [req.body];
+    for (const m of metrics.slice(0, 10)) {
+      recordRumVital(m);
+    }
+    res.statusCode = 204;
+    res.end();
     return true;
   }
 

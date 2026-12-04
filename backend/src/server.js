@@ -2,49 +2,124 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const db = require('./config/database');
 const { dispatchApiRoute } = require('./routes/api');
 
 const PORT = Number(process.env.PORT) || 3000;
 const frontendDir = path.join(__dirname, '..', '..', 'frontend');
 const MAX_BODY_BYTES = 2 * 1024 * 1024; // 2 MB
+const SLOW_REQUEST_THRESHOLD_MS = Number(process.env.SLOW_REQUEST_MS) || 500;
 
-let cachedIndexHtml = null;
-let cachedIndexGzip = null;
-let cachedIndexMtimeMs = 0;
+// Cache em memória de arquivos estáticos com pré-compressão Brotli + Gzip + ETag
+const staticAssetCache = new Map();
 
-function getFrontendAssets(indexPath) {
-  const stat = fs.statSync(indexPath);
-  if (!cachedIndexHtml || stat.mtimeMs !== cachedIndexMtimeMs) {
-    cachedIndexHtml = fs.readFileSync(indexPath);
-    cachedIndexGzip = zlib.gzipSync(cachedIndexHtml);
-    cachedIndexMtimeMs = stat.mtimeMs;
-  }
-  return { raw: cachedIndexHtml, gzip: cachedIndexGzip };
+const STATIC_MIME_TYPES = {
+  '.html': { contentType: 'text/html; charset=utf-8', compressible: true },
+  '.css': { contentType: 'text/css; charset=utf-8', compressible: true },
+  '.js': { contentType: 'application/javascript; charset=utf-8', compressible: true },
+  '.png': { contentType: 'image/png', compressible: false },
+  '.webp': { contentType: 'image/webp', compressible: false },
+  '.ico': { contentType: 'image/png', compressible: false },
+  '.woff2': { contentType: 'font/woff2', compressible: false }
+};
+
+function computeEtag(buf) {
+  const hash = crypto.createHash('sha1').update(buf).digest('base64url').slice(0, 20);
+  return `"${buf.length.toString(16)}-${hash}"`;
 }
 
-function createResAdapter(res) {
+function getStaticAsset(filePath, compressible) {
+  const stat = fs.statSync(filePath);
+  const cached = staticAssetCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs) {
+    return cached;
+  }
+  const raw = fs.readFileSync(filePath);
+  const etag = computeEtag(raw);
+  const entry = {
+    raw,
+    etag,
+    mtimeMs: stat.mtimeMs,
+    gzip: compressible ? zlib.gzipSync(raw) : null,
+    br: compressible
+      ? zlib.brotliCompressSync(raw, {
+          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 }
+        })
+      : null
+  };
+  staticAssetCache.set(filePath, entry);
+  return entry;
+}
+
+function createResAdapter(req, res, startHr) {
   let customCacheControl = false;
   const origSetHeader = res.setHeader.bind(res);
+  const origEnd = res.end.bind(res);
+
   res.setHeader = (name, value) => {
     if (String(name).toLowerCase() === 'cache-control') {
       customCacheControl = true;
     }
     return origSetHeader(name, value);
   };
+
+  res.end = (...args) => {
+    if (!res.headersSent) {
+      const durMs = Number(process.hrtime.bigint() - startHr) / 1e6;
+      origSetHeader('Server-Timing', `app;dur=${durMs.toFixed(2)}`);
+      if (durMs >= SLOW_REQUEST_THRESHOLD_MS) {
+        console.warn(
+          `[SLOW_REQUEST] ${req.method} ${req.url} -> HTTP ${res.statusCode} em ${durMs.toFixed(1)}ms`
+        );
+      }
+    }
+    return origEnd(...args);
+  };
+
   res.statusCode = 200;
   res.status = (code) => {
     res.statusCode = code;
     return res;
   };
+
   res.json = (data) => {
+    const rawBuf = Buffer.from(JSON.stringify(data), 'utf8');
     origSetHeader('Content-Type', 'application/json; charset=utf-8');
     if (!customCacheControl) {
       origSetHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    } else if (req.method === 'GET' && res.statusCode === 200) {
+      const etag = computeEtag(rawBuf);
+      origSetHeader('ETag', etag);
+      if (req.headers['if-none-match'] === etag) {
+        res.statusCode = 304;
+        return res.end();
+      }
     }
-    res.end(JSON.stringify(data));
-    return res;
+
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (rawBuf.length >= 512 && /\b(br|gzip)\b/i.test(acceptEncoding)) {
+      origSetHeader('Vary', 'Accept-Encoding');
+      if (/\bbr\b/i.test(acceptEncoding)) {
+        const brBuf = zlib.brotliCompressSync(rawBuf, {
+          params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 }
+        });
+        origSetHeader('Content-Encoding', 'br');
+        origSetHeader('Content-Length', brBuf.length);
+        return res.end(brBuf);
+      }
+      if (/\bgzip\b/i.test(acceptEncoding)) {
+        const gzBuf = zlib.gzipSync(rawBuf);
+        origSetHeader('Content-Encoding', 'gzip');
+        origSetHeader('Content-Length', gzBuf.length);
+        return res.end(gzBuf);
+      }
+    }
+
+    origSetHeader('Content-Length', rawBuf.length);
+    return res.end(rawBuf);
   };
+
   return res;
 }
 
@@ -72,13 +147,71 @@ function parseJsonBody(req) {
   });
 }
 
+function resolveFrontendStaticFile(pathname) {
+  const normalized = pathname.replace(/^\/frontend\//, '/');
+  const allowedFiles = {
+    '/logo.webp': 'logo.webp',
+    '/logo.png': 'logo.png',
+    '/favicon.png': 'favicon.png',
+    '/favicon.ico': 'favicon.png',
+    '/styles.css': 'styles.css',
+    '/admin.js': 'admin.js'
+  };
+  if (allowedFiles[normalized]) {
+    return path.join(frontendDir, allowedFiles[normalized]);
+  }
+  return null;
+}
+
+function sendStaticAsset(req, res, filePath, { isHtmlShell = false } = {}) {
+  const ext = path.extname(filePath).toLowerCase();
+  const mime = STATIC_MIME_TYPES[ext] || { contentType: 'application/octet-stream', compressible: false };
+  const asset = getStaticAsset(filePath, mime.compressible);
+
+  res.setHeader('Content-Type', mime.contentType);
+  res.setHeader('ETag', asset.etag);
+
+  if (isHtmlShell) {
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  } else if (req.query && req.query.v) {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+  }
+
+  if (req.headers['if-none-match'] === asset.etag) {
+    res.statusCode = 304;
+    return res.end();
+  }
+
+  if (mime.compressible) {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    res.setHeader('Vary', 'Accept-Encoding');
+    if (/\bbr\b/i.test(acceptEncoding) && asset.br) {
+      res.setHeader('Content-Encoding', 'br');
+      res.setHeader('Content-Length', asset.br.length);
+      return res.end(asset.br);
+    }
+    if (/\bgzip\b/i.test(acceptEncoding) && asset.gzip) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Length', asset.gzip.length);
+      return res.end(asset.gzip);
+    }
+  }
+
+  res.setHeader('Content-Length', asset.raw.length);
+  return res.end(asset.raw);
+}
+
 async function handleRequest(req, rawRes) {
-  const res = createResAdapter(rawRes);
+  const startHr = process.hrtime.bigint();
+  const res = createResAdapter(req, rawRes, startHr);
 
   // CORS Headers
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, If-None-Match');
+  res.setHeader('Access-Control-Expose-Headers', 'Server-Timing, ETag, X-Limit, X-Offset, X-Has-More');
 
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
@@ -108,33 +241,18 @@ async function handleRequest(req, rawRes) {
     return;
   }
 
-  // Servir logo e favicon oficiais estáticos (/logo.png e /favicon.png)
-  if ((pathname === '/logo.png' || pathname === '/frontend/logo.png' || pathname === '/favicon.png' || pathname === '/favicon.ico' || pathname === '/frontend/favicon.png') && req.method === 'GET') {
-    const fileName = pathname.includes('favicon') ? 'favicon.png' : 'logo.png';
-    const assetPath = path.join(frontendDir, fileName);
-    if (fs.existsSync(assetPath)) {
-      const assetBuf = fs.readFileSync(assetPath);
-      res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.setHeader('Content-Length', assetBuf.length);
-      return res.end(assetBuf);
+  // Servir arquivos estáticos do frontend (imagens WebP/PNG, CSS compilado, chunk admin.js)
+  if (req.method === 'GET') {
+    const staticFilePath = resolveFrontendStaticFile(pathname);
+    if (staticFilePath && fs.existsSync(staticFilePath)) {
+      return sendStaticAsset(req, res, staticFilePath, { isHtmlShell: false });
     }
   }
 
-  // Servir Frontend estático (index.html) com cache em memória e compressão Gzip
+  // Servir Frontend estático (index.html) com cache em memória, ETag e compressão Brotli/Gzip
   const indexPath = path.join(frontendDir, 'index.html');
   if (fs.existsSync(indexPath)) {
-    const assets = getFrontendAssets(indexPath);
-    const acceptEncoding = String(req.headers['accept-encoding'] || '');
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Vary', 'Accept-Encoding');
-    if (/\bgzip\b/i.test(acceptEncoding)) {
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Content-Length', assets.gzip.length);
-      return res.end(assets.gzip);
-    }
-    res.setHeader('Content-Length', assets.raw.length);
-    return res.end(assets.raw);
+    return sendStaticAsset(req, res, indexPath, { isHtmlShell: true });
   }
 
   res.status(404).json({ error: 'Rota não encontrada.' });
