@@ -857,11 +857,12 @@ describe('6. Segurança Frontend (XSS), Acessibilidade (A11y) e Paridade de Banc
     );
   });
 
-  test('Botão do Instagram presente na aba Contato e no Rodapé; número do WhatsApp oculto temporariamente', () => {
+  test('Botões clicáveis de WhatsApp e Instagram estão presentes na aba Contato e no Rodapé com links corretos', () => {
     const html = fs.readFileSync(FRONTEND_HTML_PATH, 'utf8');
+    const waLinks = html.match(/href="https:\/\/wa\.me\/5564992696610"/g) || [];
     const igLinks = html.match(/href="https:\/\/www\.instagram\.com\/encantosgourmetgo"/g) || [];
+    assert.ok(waLinks.length >= 2, 'Link oficial do WhatsApp deve estar presente em Contato e no Rodapé');
     assert.ok(igLinks.length >= 2, 'Link oficial do Instagram deve estar presente em Contato e no Rodapé');
-    assert.ok(!/\(64\) 9 9269-6610/.test(html), 'O número do WhatsApp não deve aparecer visível na página');
     assert.match(html, /fa-solid fa-comments/, 'Ícone de Canais Oficiais (fa-comments) deve estar presente');
   });
 
